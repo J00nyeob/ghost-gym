@@ -35,7 +35,8 @@ export function GhostCharacterStage({
     if (!playing) return;
     let rafId = 0;
     let last = performance.now();
-    const durationMs = 3400;
+    // 0.7배속 완만한 도보 속도 (3400ms / 0.7 ≈ 4860ms)
+    const durationMs = 4860;
 
     const tick = (now: number) => {
       const dt = Math.max(0, now - last);
@@ -202,7 +203,7 @@ export function GhostCharacterStage({
             })}
           </div>
 
-          <div className="mt-2 text-center space-y-1">
+          <div className="mt-2.5 flex flex-col items-center text-center w-full">
             <span
               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold"
               style={{
@@ -212,7 +213,16 @@ export function GhostCharacterStage({
             >
               {stage.shortTitle}
             </span>
-            <p className="text-xs text-[#9aa3b2]">{stage.caption}</p>
+            <div
+              className="mt-3 w-full max-w-[280px] rounded-2xl bg-[#0b0d11]/90 border px-4 py-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.35)] transition-colors duration-300"
+              style={{
+                borderColor: `${stage.accent}38`,
+              }}
+            >
+              <p className="text-sm sm:text-[15px] font-bold tracking-tight text-[#f5f7fa] leading-snug break-keep">
+                “{stage.caption}”
+              </p>
+            </div>
           </div>
         </div>
 
@@ -268,7 +278,7 @@ export function GhostCharacterStage({
             <div className="flex items-center justify-between text-[11px] text-[#9aa3b2] mb-1">
               <span className="truncate">{originLabel} 출발</span>
               <span className="font-semibold text-[#f5f7fa] truncate">
-                AI #{result.gym.rank} · {result.gym.name}
+                {result.gym.rank > 0 ? `AI #${result.gym.rank}` : "내 헬스장"} · {result.gym.name}
               </span>
             </div>
 

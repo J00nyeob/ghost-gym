@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowDown,
@@ -12,9 +12,11 @@ import {
   Check,
   Compass,
   Copy,
+  Download,
   Dumbbell,
   ExternalLink,
   Home,
+  Link2,
   Loader2,
   LocateFixed,
   Lock,
@@ -30,6 +32,7 @@ import { GhostCharacterStage } from "@/components/GhostCharacterStage";
 import type { ActiveRunnerPoint } from "@/components/GymRouteMap";
 import { LocalApiKeyModal } from "@/components/LocalApiKeyModal";
 import { GHOST_STAGES, getGhostStageByHp } from "@/lib/ghost-stages";
+import { downloadReceiptPng, getDonationInsight } from "@/lib/receipt-card";
 import {
   CampusPreset,
   FITNESS_CATEGORY_META,
@@ -158,6 +161,11 @@ export function GhostGymWorkbench({
   const [placeCandidates, setPlaceCandidates] = useState<PlaceCandidate[]>([]);
   const [placeSearchHint, setPlaceSearchHint] = useState<string | null>(null);
   const [gymSearchNote, setGymSearchNote] = useState<string | null>(null);
+  const [savingReceipt, setSavingReceipt] = useState<boolean>(false);
+  const [savedReceipt, setSavedReceipt] = useState<boolean>(false);
+  const [copiedLink, setCopiedLink] = useState<boolean>(false);
+  const [isSharedView, setIsSharedView] = useState<boolean>(false);
+  const sharedInitRef = useRef<boolean>(false);
 
   // 회비 조건 (통상 평균 시세 기본값 + 사용자가 직접 실제 회비 입력 시 투명 표기)
   const [monthlyFee, setMonthlyFee] = useState<number>(65000);
@@ -598,13 +606,123 @@ export function GhostGymWorkbench({
     ? getGhostStageByHp(selectedResult.willpowerEnd)
     : GHOST_STAGES[3];
 
+  const donationInsight = useMemo(() => {
+    if (!selectedResult) return null;
+    return getDonationInsight(
+      selectedResult.donatedCost,
+      selectedResult.totalMembershipCost
+    );
+  }, [selectedResult]);
+
+  // 공유받은 URL(?share=1&...)로 진입 시 즉시 해당 영수증(STEP 4) 복원
+  useEffect(() => {
+    if (sharedInitRef.current || typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get("share") !== "1") return;
+    const lat = Number(sp.get("lat"));
+    const lng = Number(sp.get("lng"));
+    const glat = Number(sp.get("glat"));
+    const glng = Number(sp.get("glng"));
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      !Number.isFinite(glat) ||
+      !Number.isFinite(glng)
+    ) {
+      return;
+    }
+    sharedInitRef.current = true;
+    const sharedHome = (sp.get("home") || "공유된 출발지").slice(0, 30);
+    const sharedGymName = (sp.get("gym") || "공유된 헬스장").slice(0, 40);
+    const sharedFee = Math.min(
+      1200000,
+      Math.max(10000, Number(sp.get("fee")) || monthlyFee)
+    );
+    const sharedMonths = [1, 3, 6, 12].includes(Number(sp.get("months")))
+      ? Number(sp.get("months"))
+      : months;
+    const sharedRegion = sp.get("region") || regionKey;
+    const sharedCustom: CustomGymState = {
+      name: sharedGymName,
+      coord: { lat: glat, lng: glng },
+    };
+
+    setRegionKey(sharedRegion);
+    setOrigin({ lat, lng });
+    setOriginLabel(sharedHome);
+    setMonthlyFee(sharedFee);
+    setMonths(sharedMonths);
+    setCustomGym(sharedCustom);
+    setHomeConfirmed(true);
+    setWalkCompleted(true);
+    setIsSharedView(true);
+    setStage(4);
+
+    void runSimulation({
+      nextRegionKey: sharedRegion,
+      nextOrigin: { lat, lng },
+      nextOriginLabel: sharedHome,
+      nextMonthlyFee: sharedFee,
+      nextMonths: sharedMonths,
+      nextCustomGym: sharedCustom,
+      preferGymId: "custom-user-gym",
+    });
+  }, [months, monthlyFee, regionKey, runSimulation]);
+
+  const handleDownloadReceiptPng = async () => {
+    if (!selectedResult || savingReceipt) return;
+    setSavingReceipt(true);
+    try {
+      await downloadReceiptPng({
+        result: selectedResult,
+        originLabel,
+        months,
+        isCustomFee,
+        genrankWeek: dataset.week,
+        stageTitle: receiptStage.shortTitle,
+        stageLevel: receiptStage.level,
+        stageAccent: receiptStage.accent,
+        stageImageSrc: receiptStage.imageSrc,
+      });
+      setSavedReceipt(true);
+      setTimeout(() => setSavedReceipt(false), 2400);
+    } catch {
+      setErrorMsg("영수증 이미지 생성 중 오류가 발생했습니다.");
+    } finally {
+      setSavingReceipt(false);
+    }
+  };
+
+  const handleCopyShareLink = async () => {
+    if (!selectedResult || typeof window === "undefined") return;
+    const params = new URLSearchParams({
+      share: "1",
+      home: originLabel,
+      lat: origin.lat.toFixed(5),
+      lng: origin.lng.toFixed(5),
+      gym: selectedResult.gym.name,
+      glat: selectedResult.gym.coord.lat.toFixed(5),
+      glng: selectedResult.gym.coord.lng.toFixed(5),
+      fee: String(monthlyFee),
+      months: String(months),
+      region: regionKey,
+    });
+    const shareUrl = `${window.location.origin}/?${params.toString()}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2200);
+    } catch {}
+  };
+
   const handleCopyVerdict = async () => {
     if (!selectedResult) return;
     const rankLabel =
       selectedResult.gym.rank === 0
         ? "내 헬스장"
         : `AI ${selectedResult.gym.rank}위`;
-    const text = `[3주 뒤 유령회원 검산 영수증]\n${originLabel} 출발 -> ${rankLabel} "${selectedResult.gym.name}"\n- 등급: ${receiptStage.shortTitle} (생존율 ${selectedResult.survivalRatePct}%)\n- 도보 ${selectedResult.route.distanceM}m (${selectedResult.route.durationMin}분) · 오르막 +${selectedResult.route.elevationGainM}m (최대 ${selectedResult.route.maxGradePct}%)\n- ${months}개월 결제 시 예상 기부금: ${selectedResult.donatedCost.toLocaleString()}원\n출처: GenRank.com (${dataset.week})`;
+    const eqLine = donationInsight ? `\n- 체감 환산: ${donationInsight.headline}` : "";
+    const text = `[3주 뒤 유령회원 검산 영수증]\n${originLabel} 출발 -> ${rankLabel} "${selectedResult.gym.name}"\n- 등급: ${receiptStage.shortTitle} (생존율 ${selectedResult.survivalRatePct}%)\n- 도보 ${selectedResult.route.distanceM}m (${selectedResult.route.durationMin}분) · 오르막 +${selectedResult.route.elevationGainM}m (최대 ${selectedResult.route.maxGradePct}%)\n- ${months}개월 결제 시 예상 기부금: ${selectedResult.donatedCost.toLocaleString()}원${eqLine}\n출처: GenRank.com (${dataset.week})`;
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -1703,6 +1821,34 @@ export function GhostGymWorkbench({
           {/* ==================== STEP 4: 최종 유령 영수증 & 반전 대안 & AI 맹점 ==================== */}
           {stage === 4 && selectedResult && aiTop && bestSurvivor && (
             <section className="space-y-6">
+              {/* 공유 링크로 진입한 친구를 위한 안내 배너 */}
+              {isSharedView && (
+                <div className="bg-[#13161d] border border-[#2ee59d]/25 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs text-[#cfd7e3]">
+                    <span className="w-2 h-2 rounded-full bg-[#2ee59d]" />
+                    <span>
+                      친구가 공유한 검산 영수증을 보고 있습니다 (
+                      <strong className="text-white">{originLabel}</strong> →{" "}
+                      <strong className="text-[#2ee59d]">{selectedResult.gym.name}</strong>)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSharedView(false);
+                      setStage(1);
+                      if (typeof window !== "undefined") {
+                        window.history.replaceState({}, "", "/");
+                      }
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}
+                    className="px-3.5 py-1.5 rounded-full bg-[#2ee59d] text-[#0b0d11] text-xs font-bold hover:opacity-90 cursor-pointer"
+                  >
+                    나도 내 집으로 30초 검산하기 →
+                  </button>
+                </div>
+              )}
+
               {/* 상단 반전 요약 + 이전 단계 복귀 */}
               <div className="bg-[#13161d] border border-white/[0.08] rounded-[28px] p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
                 <div className="space-y-1.5">
@@ -1800,9 +1946,30 @@ export function GhostGymWorkbench({
               {/* 2단 Bento: 좌 3D 유령 영수증 / 우 AI 맹점 팩트체크 */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 {/* 좌 6칸: 공유하고 싶은 블렌더 3D 유령 영수증 카드 */}
-                <div className="lg:col-span-6 bg-[#13161d] border border-white/[0.08] rounded-[28px] p-6 flex flex-col justify-between gap-6">
+                <div className="relative overflow-hidden lg:col-span-6 bg-[#13161d] border border-white/[0.08] rounded-[28px] p-6 flex flex-col justify-between gap-6">
+                  {/* 우측 상단 공식 인증 회전 도장 스탬프 */}
+                  <div
+                    aria-hidden="true"
+                    className={`pointer-events-none select-none absolute top-5 right-5 rotate-[-10deg] rounded-xl border-2 px-3 py-1.5 text-center ${
+                      donationInsight?.isSurvivor
+                        ? "border-[#2ee59d]/75 bg-[#2ee59d]/10 text-[#2ee59d]"
+                        : "border-[#ff5a36]/75 bg-[#ff5a36]/10 text-[#ff5a36]"
+                    }`}
+                  >
+                    <div className="text-[11px] font-extrabold tracking-tight leading-none">
+                      {donationInsight?.isSurvivor
+                        ? "갓생 생존 인증"
+                        : receiptStage.level >= 4
+                          ? "명예 기부천사"
+                          : "유령회원 경보"}
+                    </div>
+                    <div className="mt-0.5 text-[9px] font-semibold opacity-85 tabular-nums">
+                      생존 {selectedResult.survivalRatePct}%
+                    </div>
+                  </div>
+
                   <div className="space-y-5">
-                    <div className="flex items-center gap-4 pb-5 border-b border-dashed border-white/[0.12]">
+                    <div className="flex items-center gap-4 pb-5 border-b border-dashed border-white/[0.12] pr-24">
                       <div className="relative w-20 h-20 flex items-center justify-center shrink-0">
                         <div
                           className="absolute inset-1 rounded-full blur-xl opacity-80"
@@ -1916,46 +2083,144 @@ export function GhostGymWorkbench({
                       <span className="text-xs font-medium text-[#9aa3b2]">
                         예상 미출석 기부금
                       </span>
-                      <span className="text-3xl font-bold tabular-nums tracking-tight text-[#ff5a36]">
+                      <span
+                        className={`text-3xl font-bold tabular-nums tracking-tight ${
+                          donationInsight?.isSurvivor
+                            ? "text-[#2ee59d]"
+                            : "text-[#ff5a36]"
+                        }`}
+                      >
                         {selectedResult.donatedCost.toLocaleString()}
                         <span className="text-sm font-medium ml-0.5">원</span>
                       </span>
                     </div>
+
+                    {/* 기부금 체감 환산 + 맞춤 3D 미니 일러스트 3종 */}
+                    {donationInsight && (
+                      <div
+                        className={`rounded-2xl p-4 space-y-3 border ${
+                          donationInsight.isSurvivor
+                            ? "bg-[#0e1117] border-[#2ee59d]/20"
+                            : "bg-[#0e1117] border-[#ff5a36]/20"
+                        }`}
+                      >
+                        <div className="space-y-0.5">
+                          <div
+                            className={`text-xs font-bold ${
+                              donationInsight.isSurvivor
+                                ? "text-[#2ee59d]"
+                                : "text-[#ff9b85]"
+                            }`}
+                          >
+                            {donationInsight.headline}
+                          </div>
+                          <p className="text-[11px] text-[#7d8798]">
+                            {donationInsight.subline}
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2">
+                          {donationInsight.items.map((item) => (
+                            <div
+                              key={item.id}
+                              className="rounded-2xl bg-[#13161d] border border-white/[0.06] p-2.5 flex flex-col items-center text-center gap-1.5"
+                            >
+                              <img
+                                src={item.imageSrc}
+                                alt={item.label}
+                                className="w-12 h-12 rounded-xl object-cover"
+                              />
+                              <div className="text-[10px] text-[#8e98a8] leading-tight">
+                                {item.label}
+                              </div>
+                              <div className="text-sm font-extrabold tabular-nums text-[#f5f7fa]">
+                                {item.countText}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
-                  {/* 네이버 지도 실제 출발지 -> 도착지 도보 길찾기 딥링크 + 텍스트 복사 */}
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <a
-                      href={buildNaverWalkUrl(
-                        origin,
-                        originLabel,
-                        selectedResult.gym.coord,
-                        selectedResult.gym.name
-                      )}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="py-3 px-4 rounded-2xl bg-[#f5f7fa] text-[#0b0d11] font-bold text-xs inline-flex items-center justify-center gap-1.5 hover:bg-white transition-colors"
-                    >
-                      <Navigation className="w-3.5 h-3.5" />
-                      네이버 도보 길찾기
-                    </a>
+                  {/* 원클릭 PNG 영수증 저장 + 공유 링크 + 네이버 도보 길찾기 + 텍스트 복사 */}
+                  <div className="space-y-2.5">
                     <button
                       type="button"
-                      onClick={handleCopyVerdict}
-                      className="py-3 px-4 rounded-2xl bg-white/[0.05] text-white border border-white/[0.09] font-semibold text-xs inline-flex items-center justify-center gap-1.5 hover:bg-white/[0.09] transition-colors cursor-pointer"
+                      disabled={savingReceipt}
+                      onClick={handleDownloadReceiptPng}
+                      className="w-full py-3.5 px-4 rounded-2xl bg-[#f5f7fa] text-[#0b0d11] font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 hover:bg-white transition-all shadow-[0_10px_28px_rgba(245,247,250,0.14)] cursor-pointer disabled:opacity-60"
                     >
-                      {copied ? (
+                      {savingReceipt ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-[#2ee59d]" />
-                          영수증 복사됨
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          고화질 영수증 카드 생성 중...
+                        </>
+                      ) : savedReceipt ? (
+                        <>
+                          <Check className="w-4 h-4 text-[#0e7a4e]" />
+                          영수증 이미지(PNG) 저장 완료!
                         </>
                       ) : (
                         <>
-                          <Copy className="w-3.5 h-3.5" />
-                          결과 텍스트 복사
+                          <Download className="w-4 h-4" />
+                          공유용 영수증 이미지(PNG) 저장
                         </>
                       )}
                     </button>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCopyShareLink}
+                        className="py-2.5 px-2.5 rounded-xl bg-white/[0.06] text-white border border-white/[0.09] font-semibold text-[11px] inline-flex items-center justify-center gap-1 hover:bg-white/[0.1] transition-colors cursor-pointer"
+                      >
+                        {copiedLink ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-[#2ee59d]" />
+                            링크 복사됨
+                          </>
+                        ) : (
+                          <>
+                            <Link2 className="w-3.5 h-3.5" />
+                            결과 링크
+                          </>
+                        )}
+                      </button>
+
+                      <a
+                        href={buildNaverWalkUrl(
+                          origin,
+                          originLabel,
+                          selectedResult.gym.coord,
+                          selectedResult.gym.name
+                        )}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="py-2.5 px-2.5 rounded-xl bg-white/[0.06] text-white border border-white/[0.09] font-semibold text-[11px] inline-flex items-center justify-center gap-1 hover:bg-white/[0.1] transition-colors"
+                      >
+                        <Navigation className="w-3.5 h-3.5 text-[#2ee59d]" />
+                        네이버 도보
+                      </a>
+
+                      <button
+                        type="button"
+                        onClick={handleCopyVerdict}
+                        className="py-2.5 px-2.5 rounded-xl bg-white/[0.06] text-white border border-white/[0.09] font-semibold text-[11px] inline-flex items-center justify-center gap-1 hover:bg-white/[0.1] transition-colors cursor-pointer"
+                      >
+                        {copied ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-[#2ee59d]" />
+                            복사됨
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            텍스트 복사
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
