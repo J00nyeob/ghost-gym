@@ -4,11 +4,12 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertCircle,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  Bookmark,
+  CalendarPlus,
   Check,
   Compass,
   Copy,
@@ -24,23 +25,46 @@ import {
   Navigation,
   Search,
   Sparkles,
+  Users,
   Wallet,
   X,
 } from "lucide-react";
 import { CAMPUS_PRESETS } from "@/data/campuses";
+import { ApiStateNotice } from "@/components/ApiStateNotice";
 import { GhostCharacterStage } from "@/components/GhostCharacterStage";
+import { GymComparePanel } from "@/components/GymComparePanel";
 import type { ActiveRunnerPoint } from "@/components/GymRouteMap";
+import { HealthMatePanel } from "@/components/HealthMatePanel";
+import { HomeEvidenceBoard } from "@/components/HomeEvidenceBoard";
 import { LocalApiKeyModal } from "@/components/LocalApiKeyModal";
+import { SavedWatchlistPanel } from "@/components/SavedWatchlistPanel";
+import { downloadGhostReminderIcs } from "@/lib/calendar-ics";
+import {
+  buildGenRankCategoryUrl,
+  buildGenRankEntityUrl,
+  buildGenRankRegionUrl,
+} from "@/lib/genrank-links";
 import { GHOST_STAGES, getGhostStageByHp } from "@/lib/ghost-stages";
 import { downloadReceiptPng, getDonationInsight } from "@/lib/receipt-card";
+import {
+  buildWatchlistItem,
+  loadWatchlist,
+  makeWatchlistId,
+  removeWatchlistItem,
+  toggleWatchlistItem,
+} from "@/lib/watchlist";
 import {
   CampusPreset,
   FITNESS_CATEGORY_META,
   FitnessCategoryKey,
   GenRankRegionDataset,
+  GenRankStatusResponse,
   GhostSimulationResult,
+  HomeBenchmarkReport,
+  HomeBenchmarkRow,
   LatLng,
   ResolvedLocationResult,
+  SavedWatchlistItem,
 } from "@/lib/types";
 
 const GymRouteMap = dynamic(() => import("@/components/GymRouteMap"), {
@@ -78,6 +102,7 @@ interface Props {
   initialCampus: CampusPreset;
   initialDataset: GenRankRegionDataset;
   initialResults: GhostSimulationResult[];
+  benchmarkReport?: HomeBenchmarkReport;
 }
 
 const CATEGORIES: FitnessCategoryKey[] = [
@@ -118,6 +143,7 @@ export function GhostGymWorkbench({
   initialCampus,
   initialDataset,
   initialResults,
+  benchmarkReport,
 }: Props) {
   // 4단계 직관 게이트 흐름:
   // 1(내 집 설정) -> 2(내 헬스장 설정) -> 3(유령 언덕 체험) -> 4(기부금 영수증 & AI 맹점)
@@ -180,11 +206,34 @@ export function GhostGymWorkbench({
     useState<ActiveRunnerPoint | null>(null);
 
   const [loading, setLoading] = useState<boolean>(false);
+  const [slowLoading, setSlowLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
+  const [watchlist, setWatchlist] = useState<SavedWatchlistItem[]>([]);
+  const [watchlistOpen, setWatchlistOpen] = useState<boolean>(false);
+  const [genrankStatus, setGenrankStatus] =
+    useState<GenRankStatusResponse | null>(null);
+  const [compareAltId, setCompareAltId] = useState<string>("");
+  const [mateInviteState, setMateInviteState] = useState<{
+    friendLabel?: string;
+    friendCoord?: LatLng;
+    autoRun?: boolean;
+  }>({});
+  const lastRetryRef = useRef<(() => void) | null>(null);
 
   const startSectionRef = useRef<HTMLElement | null>(null);
   const flowTopRef = useRef<HTMLDivElement | null>(null);
+  const mateSectionRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setWatchlist(loadWatchlist());
+    fetch("/api/genrank-status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: GenRankStatusResponse | null) => {
+        if (d?.latestWeek) setGenrankStatus(d);
+      })
+      .catch(() => {});
+  }, []);
 
   const featuredCampuses = useMemo(
     () =>
@@ -227,7 +276,12 @@ export function GhostGymWorkbench({
         params.nextCustomGym !== undefined ? params.nextCustomGym : customGym;
 
       setLoading(true);
+      setSlowLoading(false);
       setErrorMsg(null);
+      lastRetryRef.current = () => {
+        void runSimulation(params);
+      };
+      const slowTimer = setTimeout(() => setSlowLoading(true), 2500);
 
       try {
         const res = await fetch("/api/simulate", {
@@ -273,7 +327,9 @@ export function GhostGymWorkbench({
       } catch {
         setErrorMsg("네트워크 연결이 불안정합니다. 잠시 후 다시 시도해 주세요.");
       } finally {
+        clearTimeout(slowTimer);
         setLoading(false);
+        setSlowLoading(false);
       }
     },
     [
@@ -602,6 +658,139 @@ export function GhostGymWorkbench({
       ? Math.max(0, aiTop.donatedCost - bestSurvivor.donatedCost)
       : 0;
 
+  const compareAlternative = useMemo(() => {
+    if (!selectedResult || results.length < 2) return null;
+    if (
+      compareAltId &&
+      compareAltId !== selectedResult.gym.id &&
+      results.some((r) => r.gym.id === compareAltId)
+    ) {
+      return results.find((r) => r.gym.id === compareAltId) ?? null;
+    }
+    if (bestSurvivor && bestSurvivor.gym.id !== selectedResult.gym.id) {
+      return bestSurvivor;
+    }
+    return results.find((r) => r.gym.id !== selectedResult.gym.id) ?? null;
+  }, [compareAltId, results, selectedResult, bestSurvivor]);
+
+  const isGymSaved = useCallback(
+    (gymId: string) => {
+      const targetId = makeWatchlistId(gymId, originLabel);
+      return watchlist.some((item) => item.id === targetId);
+    },
+    [watchlist, originLabel]
+  );
+
+  const handleToggleWatchlist = useCallback(
+    (targetResult: GhostSimulationResult) => {
+      const item = buildWatchlistItem({
+        result: targetResult,
+        origin,
+        originLabel,
+        monthlyFee,
+        months,
+        week: dataset.week,
+      });
+      setWatchlist((prev) => toggleWatchlistItem(prev, item).next);
+    },
+    [origin, originLabel, monthlyFee, months, dataset.week]
+  );
+
+  const handleRemoveWatchlist = useCallback((id: string) => {
+    setWatchlist((prev) => removeWatchlistItem(prev, id));
+  }, []);
+
+  const handleLoadWatchlistItem = useCallback(
+    async (item: SavedWatchlistItem) => {
+      setWatchlistOpen(false);
+      setRegionKey(item.regionKey);
+      setCategoryKey(item.categoryKey);
+      setOrigin(item.origin);
+      setOriginLabel(item.originLabel);
+      setMonthlyFee(item.monthlyFee);
+      setMonths(item.months);
+      setHomeConfirmed(true);
+      setWalkCompleted(true);
+      setStage(4);
+      const isCustom = item.gymRank === 0;
+      const nextCustom: CustomGymState | null = isCustom
+        ? { name: item.gymName, coord: item.gymCoord }
+        : null;
+      setCustomGym(nextCustom);
+      await runSimulation({
+        nextRegionKey: item.regionKey,
+        nextCategory: item.categoryKey,
+        nextOrigin: item.origin,
+        nextOriginLabel: item.originLabel,
+        nextMonthlyFee: item.monthlyFee,
+        nextMonths: item.months,
+        nextCustomGym: nextCustom,
+        preferGymId: item.gymId,
+      });
+      setTimeout(scrollToFlowTop, 60);
+    },
+    [runSimulation]
+  );
+
+  const handleOpenCompareFromBenchmark = useCallback(
+    async (row: HomeBenchmarkRow) => {
+      setActiveCampusSlug(row.campus.slug);
+      setRegionKey(row.campus.regionKey);
+      setOrigin(row.campus.campusCenter);
+      setOriginLabel(row.campus.shortName);
+      setStationCoord(row.campus.stationCoord);
+      setStationLabel(row.campus.subwayStation);
+      setHomeConfirmed(true);
+      setWalkCompleted(true);
+      setCompareAltId(row.bestSurvivor.gym.id);
+      setStage(4);
+      await runSimulation({
+        nextRegionKey: row.campus.regionKey,
+        nextCategory: row.categoryKey,
+        nextOrigin: row.campus.campusCenter,
+        nextOriginLabel: row.campus.shortName,
+        nextStationCoord: row.campus.stationCoord,
+        nextStationLabel: row.campus.subwayStation,
+        nextCustomGym: null,
+        preferGymId: row.aiTop.gym.id,
+      });
+      setTimeout(scrollToFlowTop, 60);
+    },
+    [runSimulation]
+  );
+
+  // 친구 초대 링크(?mate=1&...)로 진입 시 출발지 복원 후 헬스 메이트 섹션으로 이동
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get("mate") !== "1") return;
+    const lat = Number(sp.get("lat"));
+    const lng = Number(sp.get("lng"));
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      const ol = (sp.get("ol") || "친구 출발지").slice(0, 30);
+      const rk = sp.get("rk") || regionKey;
+      setOrigin({ lat, lng });
+      setOriginLabel(ol);
+      setRegionKey(rk);
+      const blat = Number(sp.get("blat"));
+      const blng = Number(sp.get("blng"));
+      const bl = sp.get("bl")?.slice(0, 30);
+      if (Number.isFinite(blat) && Number.isFinite(blng) && bl) {
+        setMateInviteState({
+          friendLabel: bl,
+          friendCoord: { lat: blat, lng: blng },
+          autoRun: true,
+        });
+      }
+      setTimeout(() => {
+        mateSectionRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }, 150);
+    }
+  }, [regionKey]);
+
   const receiptStage = selectedResult
     ? getGhostStageByHp(selectedResult.willpowerEnd)
     : GHOST_STAGES[3];
@@ -814,17 +1003,41 @@ export function GhostGymWorkbench({
             </div>
           )}
 
-          <a
-            href={dataset.genrankRegionUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#646e80] hover:text-[#f5f7fa] transition-colors"
-          >
-            출처: GenRank.com
-            <ExternalLink className="w-3 h-3" />
-          </a>
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setWatchlistOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-white/[0.05] border border-white/[0.1] text-[11px] font-semibold text-[#e6ebf2] hover:bg-white/[0.1] transition-colors cursor-pointer"
+            >
+              <Bookmark className="w-3 h-3 text-[#2ee59d]" />
+              <span>보관함</span>
+              <span className="px-1.5 py-0.2 rounded-full bg-[#2ee59d]/15 text-[#2ee59d] tabular-nums">
+                {watchlist.length}
+              </span>
+            </button>
+            <a
+              href={buildGenRankRegionUrl(categoryKey, regionKey)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#646e80] hover:text-[#f5f7fa] transition-colors"
+            >
+              <span className="hidden xs:inline">출처: </span>GenRank.com
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
         </div>
       </header>
+
+      {watchlistOpen && (
+        <SavedWatchlistPanel
+          variant="drawer"
+          items={watchlist}
+          status={genrankStatus}
+          onRemove={handleRemoveWatchlist}
+          onLoadItem={handleLoadWatchlistItem}
+          onClose={() => setWatchlistOpen(false)}
+        />
+      )}
 
       <main className="flex-1">
         {/* ==================== LANDING HOOK (Stage 1일 때만 노출) ==================== */}
@@ -879,9 +1092,11 @@ export function GhostGymWorkbench({
 
                   {/* RIGHT: 공감 훅 뱃지 + 헤드라인 + 직관적 서비스 설명 + 3단계 흐름 + CTA 버튼 */}
                   <div className="md:col-span-6 md:pl-8 flex flex-col items-center md:items-start text-center md:text-left">
-                    <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0b0d11]/70 backdrop-blur-md border border-white/[0.12] text-[11px] font-medium text-[#d5dce6] mb-5">
+                    <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0b0d11]/75 backdrop-blur-md border border-white/[0.14] text-[11px] font-medium text-[#d5dce6] mb-5">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#ff5a36]" />
-                      <span>기구가 별로라서 헬스장 안 가는 사람은 없습니다</span>
+                      <span>
+                        6개월 결제 직전 · 자취방·집 근처 헬스장 고르는 대학생·직장인용
+                      </span>
                     </div>
 
                     <h1 className="text-[28px] sm:text-[38px] lg:text-[42px] font-bold tracking-[-0.035em] leading-[1.18] drop-shadow-[0_4px_24px_rgba(0,0,0,0.65)]">
@@ -895,7 +1110,11 @@ export function GhostGymWorkbench({
                     <p className="mt-4 text-sm sm:text-[15px] text-[#cfd7e3] max-w-lg leading-relaxed drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)]">
                       내 집에서 헬스장까지 실제 도보 거리와 오르막 경사를 계산해,
                       <br className="hidden sm:inline" />
-                      등록하기 전에 <strong className="text-[#f5f7fa] font-semibold">유령회원 확률과 날릴 회비(기부금)</strong>를 미리 알려드립니다.
+                      결제 버튼 누르기 10초 전에{" "}
+                      <strong className="text-[#f5f7fa] font-semibold">
+                        유령회원 확률과 날릴 회비(기부금)
+                      </strong>
+                      를 미리 알려드립니다.
                     </p>
 
                     <div className="mt-5 flex flex-wrap items-center justify-center md:justify-start gap-x-2 gap-y-1 text-[11px] sm:text-xs text-[#9aa5b6]">
@@ -903,17 +1122,32 @@ export function GhostGymWorkbench({
                       <span className="text-white/25">→</span>
                       <span className="text-[#e6ebf2] font-medium">② 헬스장 선택</span>
                       <span className="text-white/25">→</span>
-                      <span className="text-[#2ee59d] font-semibold">③ 실제 언덕 · 예상 기부금 확인</span>
+                      <span className="text-[#2ee59d] font-semibold">③ 언덕 · 기부금 · A vs B 대안 비교</span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={scrollToStart}
-                      className="mt-7 px-7 py-4 rounded-full bg-[#f5f7fa] text-[#0b0d11] font-bold text-sm inline-flex items-center gap-2 hover:bg-white transition-all shadow-[0_14px_40px_rgba(0,0,0,0.45)] cursor-pointer"
-                    >
-                      내 헬스장 유령 확률 계산하기
-                      <ArrowDown className="w-4 h-4" />
-                    </button>
+                    <div className="mt-7 flex flex-wrap items-center justify-center md:justify-start gap-2.5">
+                      <button
+                        type="button"
+                        onClick={scrollToStart}
+                        className="px-6 py-3.5 rounded-full bg-[#f5f7fa] text-[#0b0d11] font-bold text-sm inline-flex items-center gap-2 hover:bg-white transition-all shadow-[0_14px_40px_rgba(0,0,0,0.45)] cursor-pointer"
+                      >
+                        내 헬스장 유령 확률 계산하기
+                        <ArrowDown className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          mateSectionRef.current?.scrollIntoView({
+                            behavior: "smooth",
+                            block: "start",
+                          })
+                        }
+                        className="px-5 py-3.5 rounded-full bg-[#0b0d11]/75 backdrop-blur-md border border-white/[0.16] text-[#e6ebf2] font-semibold text-xs sm:text-sm inline-flex items-center gap-1.5 hover:bg-white/[0.1] transition-all cursor-pointer"
+                      >
+                        <Users className="w-4 h-4 text-[#2ee59d]" />
+                        친구와 2인 매칭
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1090,10 +1324,39 @@ export function GhostGymWorkbench({
           ref={flowTopRef}
           className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-12 sm:py-16"
         >
+          {slowLoading && loading && (
+            <div className="mb-6">
+              <ApiStateNotice
+                kind="slow"
+                title="보행 경로와 30m 지형 고도를 불러오는 데 시간이 조금 더 걸리고 있습니다..."
+                detail="TMAP 보행자 경로 및 Open-Meteo 고도 서버 응답을 기다리는 중입니다. 잠시만 기다려 주세요."
+              />
+            </div>
+          )}
+
           {errorMsg && (
-            <div className="mb-6 px-4 py-3 rounded-2xl bg-[#ff5a36]/10 border border-[#ff5a36]/25 text-xs text-[#ff9b85] flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 text-[#ff5a36]" />
-              <span>{errorMsg}</span>
+            <div className="mb-6">
+              <ApiStateNotice
+                kind="error"
+                title={errorMsg}
+                detail="주소 오타를 확인하거나 아래 버튼으로 다시 요청할 수 있습니다."
+                onRetry={
+                  lastRetryRef.current
+                    ? () => lastRetryRef.current?.()
+                    : undefined
+                }
+              />
+            </div>
+          )}
+
+          {!loading && results.length === 0 && (
+            <div className="mb-6">
+              <ApiStateNotice
+                kind="empty"
+                title="이 권역에서 분석할 헬스장 후보를 불러오지 못했습니다."
+                detail="다른 생활권을 선택하거나 검색창에 동네·지하철역을 입력해 다시 검산해 주세요."
+                onRetry={() => void runSimulation({})}
+              />
             </div>
           )}
 
@@ -1436,10 +1699,17 @@ export function GhostGymWorkbench({
                       const active = r.gym.id === selectedResult?.gym.id;
                       const isCustom = r.gym.rank === 0;
                       return (
-                        <button
+                        <div
                           key={r.gym.id}
-                          type="button"
+                          role="button"
+                          tabIndex={0}
                           onClick={() => setSelectedGymId(r.gym.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setSelectedGymId(r.gym.id);
+                            }
+                          }}
                           className={`w-full text-left px-3.5 py-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
                             active
                               ? "bg-[#f5f7fa] text-[#0b0d11] border-[#f5f7fa] shadow-md"
@@ -1474,14 +1744,32 @@ export function GhostGymWorkbench({
                             </div>
                           </div>
 
-                          <div
-                            className={`text-[11px] font-semibold tabular-nums shrink-0 ${
-                              active ? "text-[#0b0d11]" : "text-[#9aa3b2]"
-                            }`}
-                          >
-                            {r.route.distanceM}m
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            <div
+                              className={`text-[11px] font-semibold tabular-nums ${
+                                active ? "text-[#0b0d11]" : "text-[#9aa3b2]"
+                              }`}
+                            >
+                              {r.route.distanceM}m
+                            </div>
+                            {!isCustom && (
+                              <a
+                                href={buildGenRankEntityUrl(r.gym)}
+                                target="_blank"
+                                rel="noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className={`inline-flex items-center gap-0.5 text-[10px] ${
+                                  active
+                                    ? "text-[#0b0d11]/70 hover:text-[#0b0d11]"
+                                    : "text-[#646e80] hover:text-[#2ee59d]"
+                                }`}
+                              >
+                                GenRank
+                                <ArrowUpRight className="w-2.5 h-2.5" />
+                              </a>
+                            )}
                           </div>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -2168,6 +2456,52 @@ export function GhostGymWorkbench({
                       )}
                     </button>
 
+                    {/* 저장·알림 액션: 보관함 저장 + 3주차 캘린더 리마인더(.ics) */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleWatchlist(selectedResult)}
+                        className={`py-2.5 px-3 rounded-xl font-semibold text-[11px] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer border ${
+                          isGymSaved(selectedResult.gym.id)
+                            ? "bg-[#2ee59d]/15 text-[#2ee59d] border-[#2ee59d]/35"
+                            : "bg-white/[0.06] text-white border-white/[0.09] hover:bg-white/[0.1]"
+                        }`}
+                      >
+                        {isGymSaved(selectedResult.gym.id) ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            보관함에 저장됨
+                          </>
+                        ) : (
+                          <>
+                            <Bookmark className="w-3.5 h-3.5 text-[#2ee59d]" />
+                            후보 보관함에 저장
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const shareUrl =
+                            typeof window !== "undefined"
+                              ? window.location.href
+                              : "https://ghost-gym-ashy.vercel.app/";
+                          downloadGhostReminderIcs({
+                            gymName: selectedResult.gym.name,
+                            originLabel,
+                            survivalRatePct: selectedResult.survivalRatePct,
+                            donatedCost: selectedResult.donatedCost,
+                            shareUrl,
+                          });
+                        }}
+                        className="py-2.5 px-3 rounded-xl bg-white/[0.06] text-white border border-white/[0.09] font-semibold text-[11px] inline-flex items-center justify-center gap-1.5 hover:bg-white/[0.1] transition-colors cursor-pointer"
+                      >
+                        <CalendarPlus className="w-3.5 h-3.5 text-[#2ee59d]" />
+                        3주차 알림(.ics)
+                      </button>
+                    </div>
+
                     <div className="grid grid-cols-3 gap-2">
                       <button
                         type="button"
@@ -2311,55 +2645,115 @@ export function GhostGymWorkbench({
                     {dataset.audit.topCitations.length > 0 && (
                       <div className="space-y-2">
                         <div className="text-[11px] text-[#9aa3b2]">
-                          AI가 인용한 출처 (디렉토리·블로그 비중{" "}
+                          AI가 인용한 실제 출처 원문 (디렉토리·블로그 비중{" "}
                           <strong className="text-white">
                             {dataset.audit.directoryOrBlogRatioPct}%
                           </strong>
                           )
                         </div>
                         <div className="flex flex-wrap gap-1.5">
-                          {dataset.audit.topCitations.map((c) => (
-                            <span
-                              key={c.domain}
-                              className="px-2.5 py-1 text-[11px] bg-[#0b0d11] border border-white/[0.07] rounded-full text-[#9aa3b2]"
-                            >
-                              {c.domain}{" "}
-                              <span className="text-[#646e80]">{c.count}</span>
-                            </span>
-                          ))}
+                          {dataset.audit.topCitations.map((c) => {
+                            const href =
+                              c.url && /^https?:\/\//i.test(c.url)
+                                ? c.url
+                                : `https://${c.domain}`;
+                            return (
+                              <a
+                                key={`${c.domain}-${c.title ?? ""}`}
+                                href={href}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] bg-[#0b0d11] border border-white/[0.07] hover:border-[#2ee59d]/35 rounded-full text-[#9aa3b2] hover:text-[#2ee59d] transition-colors"
+                              >
+                                <span>{c.domain}</span>
+                                <span className="text-[#646e80]">{c.count}</span>
+                                <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                              </a>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between pt-4 border-t border-white/[0.07] text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-4 border-t border-white/[0.07] text-xs">
                     <span className="text-[#646e80]">출처: GenRank.com</span>
-                    <div className="flex items-center gap-4">
+                    <div className="flex flex-wrap items-center gap-3">
                       {selectedResult.gym.rank > 0 && (
                         <Link
                           href={`/gym/${encodeURIComponent(selectedResult.gym.id)}`}
                           className="font-medium text-[#9aa3b2] hover:text-white transition-colors"
                         >
-                          지점 상세 URL
+                          지점 상세
                         </Link>
                       )}
                       <a
-                        href={
-                          selectedResult.gym.rank === 0
-                            ? dataset.genrankRegionUrl
-                            : selectedResult.gym.genrankUrl
-                        }
+                        href={buildGenRankCategoryUrl(dataset.categoryKey)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-0.5 text-[#9aa3b2] hover:text-white transition-colors"
+                      >
+                        카테고리
+                        <ArrowUpRight className="w-3 h-3" />
+                      </a>
+                      <a
+                        href={buildGenRankRegionUrl(
+                          dataset.categoryKey,
+                          dataset.regionKey
+                        )}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-0.5 text-[#9aa3b2] hover:text-white transition-colors"
+                      >
+                        권역 순위
+                        <ArrowUpRight className="w-3 h-3" />
+                      </a>
+                      <a
+                        href={buildGenRankEntityUrl(selectedResult.gym)}
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 font-semibold text-[#f5f7fa] hover:text-[#2ee59d] transition-colors"
                       >
-                        GenRank 원천 순위
+                        GenRank 원천 지점
                         <ArrowUpRight className="w-3.5 h-3.5" />
                       </a>
                     </div>
                   </div>
                 </div>
               </div>
+
+              {/* 후속 액션 1: A vs B 대안 헬스장 나란히 비교 */}
+              {compareAlternative && (
+                <GymComparePanel
+                  primary={selectedResult}
+                  alternative={compareAlternative}
+                  origin={origin}
+                  originLabel={originLabel}
+                  months={months}
+                  allCandidates={results}
+                  onChangeAlternativeId={setCompareAltId}
+                  onAdoptAlternative={(id) => {
+                    setSelectedGymId(id);
+                    scrollToFlowTop();
+                  }}
+                  onSaveGym={handleToggleWatchlist}
+                  isSaved={isGymSaved}
+                />
+              )}
+
+              {/* 후속 액션 2: 헬스 메이트 (2인 공평 헬스장 매칭) */}
+              <HealthMatePanel
+                regionKey={regionKey}
+                regionLabel={dataset.regionLabel}
+                categoryKey={categoryKey}
+                homeA={origin}
+                homeALabel={originLabel}
+                monthlyFee={monthlyFee}
+                months={months}
+                initialFriendLabel={mateInviteState.friendLabel}
+                initialFriendCoord={mateInviteState.friendCoord}
+                autoRunOnMount={mateInviteState.autoRun}
+              />
 
               {/* 전체 후보 비교 리스트 */}
               <div className="bg-[#13161d] border border-white/[0.08] rounded-[28px] overflow-hidden">
@@ -2378,10 +2772,17 @@ export function GhostGymWorkbench({
                     const rowStage = getGhostStageByHp(r.willpowerEnd);
                     const isCustom = r.gym.rank === 0;
                     return (
-                      <button
+                      <div
                         key={r.gym.id}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => setSelectedGymId(r.gym.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setSelectedGymId(r.gym.id);
+                          }
+                        }}
                         className={`w-full px-6 py-4 flex items-center justify-between gap-4 text-left transition-colors cursor-pointer ${
                           active ? "bg-white/[0.05]" : "hover:bg-white/[0.025]"
                         }`}
@@ -2422,8 +2823,20 @@ export function GhostGymWorkbench({
                           <div className="text-[11px] tabular-nums text-[#646e80]">
                             기부 {r.donatedCost.toLocaleString()}원
                           </div>
+                          {!isCustom && (
+                            <a
+                              href={buildGenRankEntityUrl(r.gym)}
+                              target="_blank"
+                              rel="noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-0.5 text-[10px] text-[#9aa3b2] hover:text-[#2ee59d]"
+                            >
+                              GenRank 원문
+                              <ArrowUpRight className="w-2.5 h-2.5" />
+                            </a>
+                          )}
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -2431,6 +2844,55 @@ export function GhostGymWorkbench({
             </section>
           )}
         </div>
+
+        {/* ==================== 첫 화면(/) SSR 실측 리포트 · 원문 근거 · 2인 매칭 · 보관함 ==================== */}
+        {stage === 1 && (
+          <>
+            {benchmarkReport && (
+              <HomeEvidenceBoard
+                report={benchmarkReport}
+                onSelectCampus={(slug) => {
+                  const target = CAMPUS_PRESETS.find((c) => c.slug === slug);
+                  if (target) {
+                    void handleSelectCampus(target);
+                    scrollToStart();
+                  }
+                }}
+                onOpenCompareFromRow={(row) => {
+                  void handleOpenCompareFromBenchmark(row);
+                }}
+              />
+            )}
+
+            <div
+              ref={mateSectionRef}
+              className="border-t border-white/[0.06] bg-[#0b0d11]"
+            >
+              <div className="max-w-5xl mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-8">
+                <HealthMatePanel
+                  regionKey={regionKey}
+                  regionLabel={dataset.regionLabel}
+                  categoryKey={categoryKey}
+                  homeA={origin}
+                  homeALabel={originLabel}
+                  monthlyFee={monthlyFee}
+                  months={months}
+                  initialFriendLabel={mateInviteState.friendLabel}
+                  initialFriendCoord={mateInviteState.friendCoord}
+                  autoRunOnMount={mateInviteState.autoRun}
+                />
+
+                <SavedWatchlistPanel
+                  variant="inline"
+                  items={watchlist}
+                  status={genrankStatus}
+                  onRemove={handleRemoveWatchlist}
+                  onLoadItem={handleLoadWatchlistItem}
+                />
+              </div>
+            </div>
+          </>
+        )}
       </main>
 
       {/* 미니멀 푸터 (로컬 API 키 설정은 푸터 구석으로 숨김) */}

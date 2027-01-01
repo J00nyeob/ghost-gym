@@ -1,4 +1,4 @@
-import {
+import type {
   GenRankGymEntity,
   GhostGrade,
   GhostSimulationResult,

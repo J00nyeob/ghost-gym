@@ -1,4 +1,4 @@
-import { ElevationPoint, LatLng, WalkRouteMetrics } from "@/lib/types";
+import type { ElevationPoint, LatLng, WalkRouteMetrics } from "@/lib/types";
 
 const EARTH_RADIUS_M = 6371000;
 
