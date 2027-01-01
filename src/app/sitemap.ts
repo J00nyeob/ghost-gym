@@ -1,10 +1,10 @@
 import type { MetadataRoute } from "next";
 import { CAMPUS_PRESETS } from "@/data/campuses";
 import { getRegionGymDataset } from "@/lib/genrank";
-
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
+import { getSiteUrl } from "@/lib/site-url";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  const SITE_URL = getSiteUrl();
   const entries: MetadataRoute.Sitemap = [
     {
       url: SITE_URL,
