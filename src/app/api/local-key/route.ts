@@ -48,6 +48,9 @@ export async function GET() {
   const raw = process.env.GENRANK_API_KEY?.trim() ?? "";
   const naverRaw = process.env.NEXT_PUBLIC_NAVER_MAP_CLIENT_ID?.trim() ?? "";
   const naverSecretRaw = process.env.NAVER_MAP_CLIENT_SECRET?.trim() ?? "";
+  const naverSearchIdRaw = process.env.NAVER_SEARCH_CLIENT_ID?.trim() ?? "";
+  const naverSearchSecretRaw = process.env.NAVER_SEARCH_CLIENT_SECRET?.trim() ?? "";
+  const kakaoRaw = process.env.KAKAO_REST_API_KEY?.trim() ?? "";
   const geminiRaw = process.env.GEMINI_API_KEY?.trim() ?? "";
 
   return NextResponse.json({
@@ -55,6 +58,8 @@ export async function GET() {
     masked: raw ? `${raw.slice(0, 7)}...${raw.slice(-4)}` : null,
     hasNaverMapKey: Boolean(naverRaw),
     hasNaverDirectionsSecret: Boolean(naverSecretRaw),
+    hasNaverSearchKey: Boolean(naverSearchIdRaw && naverSearchSecretRaw),
+    hasKakaoKey: Boolean(kakaoRaw),
     naverMapClientId: naverRaw || null,
     hasGeminiKey: Boolean(geminiRaw),
   });
@@ -70,6 +75,9 @@ export async function POST(req: Request) {
       apiKey?: string;
       naverMapClientId?: string;
       naverMapClientSecret?: string;
+      naverSearchClientId?: string;
+      naverSearchClientSecret?: string;
+      kakaoRestApiKey?: string;
       geminiApiKey?: string;
     };
 
@@ -118,6 +126,27 @@ export async function POST(req: Request) {
       updates.NAVER_MAP_CLIENT_SECRET = naverMapClientSecret;
       process.env.NAVER_MAP_CLIENT_SECRET = naverMapClientSecret;
       messages.push("네이버 길찾기 Secret 저장됨");
+    }
+
+    const naverSearchClientId = body.naverSearchClientId?.trim();
+    if (naverSearchClientId) {
+      updates.NAVER_SEARCH_CLIENT_ID = naverSearchClientId;
+      process.env.NAVER_SEARCH_CLIENT_ID = naverSearchClientId;
+      messages.push("네이버 지역검색 Client ID 저장됨");
+    }
+
+    const naverSearchClientSecret = body.naverSearchClientSecret?.trim();
+    if (naverSearchClientSecret) {
+      updates.NAVER_SEARCH_CLIENT_SECRET = naverSearchClientSecret;
+      process.env.NAVER_SEARCH_CLIENT_SECRET = naverSearchClientSecret;
+      messages.push("네이버 지역검색 Secret 저장됨");
+    }
+
+    const kakaoRestApiKey = body.kakaoRestApiKey?.trim();
+    if (kakaoRestApiKey) {
+      updates.KAKAO_REST_API_KEY = kakaoRestApiKey;
+      process.env.KAKAO_REST_API_KEY = kakaoRestApiKey;
+      messages.push("카카오 로컬 검색 키 저장됨");
     }
 
     const geminiApiKey = body.geminiApiKey?.trim();

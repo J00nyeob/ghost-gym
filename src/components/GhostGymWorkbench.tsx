@@ -10,19 +10,19 @@ import {
   ArrowRight,
   ArrowUpRight,
   Check,
-  ChevronDown,
   Compass,
   Copy,
   Dumbbell,
   ExternalLink,
   Home,
   Loader2,
+  LocateFixed,
   Lock,
   MapPin,
   Navigation,
   Search,
-  SlidersHorizontal,
   Sparkles,
+  Wallet,
   X,
 } from "lucide-react";
 import { CAMPUS_PRESETS } from "@/data/campuses";
@@ -54,6 +54,22 @@ interface CustomGymState {
   coord: LatLng;
   address?: string;
 }
+
+interface PlaceCandidate {
+  name: string;
+  address: string;
+  category?: string;
+  coord: LatLng;
+  distanceM?: number;
+  source: "naver" | "kakao" | "osm";
+  naverPlaceUrl: string;
+}
+
+const FEE_PRESETS_BY_CATEGORY: Record<FitnessCategoryKey, number[]> = {
+  "services-fitness-gyms": [40000, 65000, 90000, 120000],
+  "services-fitness-pt": [200000, 320000, 450000, 600000],
+  "services-fitness-yoga": [100000, 150000, 200000, 260000],
+};
 
 interface Props {
   initialCampus: CampusPreset;
@@ -134,15 +150,19 @@ export function GhostGymWorkbench({
   const [searchInput, setSearchInput] = useState<string>("");
   const [resolvingLocation, setResolvingLocation] = useState<boolean>(false);
 
-  // Step 2 내 헬스장 직접 검색 / 지도 지정
+  // Step 2 내 헬스장 직접 검색 / 주변 탐색 / 지도 지정
   const [customGym, setCustomGym] = useState<CustomGymState | null>(null);
   const [gymSearchInput, setGymSearchInput] = useState<string>("");
   const [resolvingGym, setResolvingGym] = useState<boolean>(false);
+  const [loadingNearbyGyms, setLoadingNearbyGyms] = useState<boolean>(false);
+  const [placeCandidates, setPlaceCandidates] = useState<PlaceCandidate[]>([]);
+  const [placeSearchHint, setPlaceSearchHint] = useState<string | null>(null);
   const [gymSearchNote, setGymSearchNote] = useState<string | null>(null);
-  const [showAdvancedOptions, setShowAdvancedOptions] = useState<boolean>(false);
 
-  // 기본 조건 (첫 화면에 노출하지 않고 Step 2에서 필요 시에만 변경)
+  // 회비 조건 (통상 평균 시세 기본값 + 사용자가 직접 실제 회비 입력 시 투명 표기)
   const [monthlyFee, setMonthlyFee] = useState<number>(65000);
+  const [feeInputMan, setFeeInputMan] = useState<string>("6.5");
+  const [isCustomFee, setIsCustomFee] = useState<boolean>(false);
   const [months, setMonths] = useState<number>(6);
   const [weeklyGoal] = useState<number>(4);
   const [prefersEvening, setPrefersEvening] = useState<boolean>(true);
@@ -386,15 +406,42 @@ export function GhostGymWorkbench({
     setTimeout(scrollToFlowTop, 40);
   };
 
-  // ==================== STEP 2 핸들러 (내 헬스장 설정) ====================
+  // ==================== STEP 2 핸들러 (내 헬스장 설정 & 투명 회비 입력) ====================
   const handleSelectCategory = (nextCat: FitnessCategoryKey) => {
     const defaultFee = FITNESS_CATEGORY_META[nextCat].defaultFee;
     setCategoryKey(nextCat);
     setMonthlyFee(defaultFee);
+    setFeeInputMan((defaultFee / 10000).toFixed(1).replace(/\.0$/, ""));
+    setIsCustomFee(false);
     setSelectedGymId("");
     runSimulation({
       nextCategory: nextCat,
       nextMonthlyFee: defaultFee,
+    });
+  };
+
+  const applyMonthlyFee = (won: number, custom: boolean) => {
+    const clamped = Math.max(10000, Math.min(1000000, Math.round(won / 1000) * 1000));
+    setMonthlyFee(clamped);
+    setFeeInputMan((clamped / 10000).toFixed(1).replace(/\.0$/, ""));
+    setIsCustomFee(custom);
+    runSimulation({ nextMonthlyFee: clamped });
+  };
+
+  const handleSelectPlaceCandidate = async (candidate: PlaceCandidate) => {
+    const nextCustom: CustomGymState = {
+      name: candidate.name,
+      coord: candidate.coord,
+      address: candidate.address,
+    };
+    setCustomGym(nextCustom);
+    setPlaceCandidates([]);
+    setGymSearchNote(
+      `"${candidate.name}"(${candidate.source === "naver" ? "네이버 지도" : candidate.source === "kakao" ? "카카오맵" : "지도"})을 내 헬스장으로 지정했습니다.`
+    );
+    await runSimulation({
+      nextCustomGym: nextCustom,
+      preferGymId: "custom-user-gym",
     });
   };
 
@@ -406,12 +453,14 @@ export function GhostGymWorkbench({
     setResolvingGym(true);
     setErrorMsg(null);
     setGymSearchNote(null);
+    setPlaceSearchHint(null);
 
     try {
       const res = await fetch("/api/resolve-place", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          mode: "search",
           query: q,
           near: origin,
           regionLabel: dataset.regionLabel,
@@ -419,6 +468,7 @@ export function GhostGymWorkbench({
       });
       const data = await res.json();
       if (!res.ok || data.error) {
+        setPlaceCandidates([]);
         setErrorMsg(
           data.error ||
             "헬스장 주소를 찾지 못했습니다. 지도에서 직접 헬스장 위치를 탭해 지정할 수 있어요."
@@ -426,23 +476,62 @@ export function GhostGymWorkbench({
         return;
       }
 
-      const nextCustom: CustomGymState = {
-        name: data.name || q,
-        coord: data.coord,
-        address: data.address,
-      };
-      setCustomGym(nextCustom);
-      setGymSearchNote(
-        `"${nextCustom.name}" 위치를 내 헬스장으로 지정했습니다.`
-      );
-      await runSimulation({
-        nextCustomGym: nextCustom,
-        preferGymId: "custom-user-gym",
-      });
+      const list: PlaceCandidate[] = Array.isArray(data.candidates)
+        ? data.candidates
+        : [];
+      setPlaceSearchHint(data.hint ?? null);
+
+      if (list.length === 1) {
+        await handleSelectPlaceCandidate(list[0]);
+      } else if (list.length > 1) {
+        setPlaceCandidates(list);
+      } else if (data.coord) {
+        await handleSelectPlaceCandidate({
+          name: data.name || q,
+          address: data.address || dataset.regionLabel,
+          coord: data.coord,
+          source: data.source || "osm",
+          naverPlaceUrl: `https://map.naver.com/p/search/${encodeURIComponent(data.name || q)}`,
+        });
+      }
     } catch {
       setErrorMsg("헬스장 검색 중 오류가 발생했습니다.");
     } finally {
       setResolvingGym(false);
+    }
+  };
+
+  const handleFindNearbyGyms = async () => {
+    setLoadingNearbyGyms(true);
+    setErrorMsg(null);
+    setPlaceSearchHint(null);
+
+    try {
+      const res = await fetch("/api/resolve-place", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "nearby",
+          near: origin,
+          regionLabel: dataset.regionLabel,
+        }),
+      });
+      const data = await res.json();
+      const list: PlaceCandidate[] = Array.isArray(data.candidates)
+        ? data.candidates
+        : [];
+      setPlaceSearchHint(data.hint ?? null);
+      if (list.length === 0) {
+        setErrorMsg(
+          "현재 오픈 지도(OSM)에 주변 등록 헬스장이 없습니다. 검색창에 입력하거나 지도를 직접 탭해 위치를 찍어 주세요."
+        );
+        return;
+      }
+      setPlaceCandidates(list);
+    } catch {
+      setErrorMsg("주변 헬스장 탐색 중 오류가 발생했습니다.");
+    } finally {
+      setLoadingNearbyGyms(false);
     }
   };
 
@@ -455,6 +544,7 @@ export function GhostGymWorkbench({
       address: `지도 직접 지정 (${coord.lat.toFixed(4)}, ${coord.lng.toFixed(4)})`,
     };
     setCustomGym(nextCustom);
+    setPlaceCandidates([]);
     setGymSearchNote(`지도에 찍은 위치를 "${nextName}"으로 설정했습니다.`);
     await runSimulation({
       nextCustomGym: nextCustom,
@@ -466,6 +556,8 @@ export function GhostGymWorkbench({
     setCustomGym(null);
     setGymSearchInput("");
     setGymSearchNote(null);
+    setPlaceCandidates([]);
+    setPlaceSearchHint(null);
     const firstAi = results.find((r) => r.gym.rank > 0);
     await runSimulation({
       nextCustomGym: null,
@@ -947,33 +1039,115 @@ export function GhostGymWorkbench({
                 </button>
               </div>
 
-              {/* 직접 내 헬스장 검색 바 */}
+              {/* 직접 내 헬스장 검색 바 + 주변 헬스장 탐색 + 다중 후보 선택 */}
               <div className="space-y-2.5">
                 <form
                   onSubmit={handleSearchCustomGym}
-                  className="flex items-center gap-2 bg-[#13161d] border border-white/[0.12] focus-within:border-[#2ee59d]/50 rounded-full p-1.5 pl-4 shadow-xl transition-colors"
+                  className="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-[#13161d] border border-white/[0.12] focus-within:border-[#2ee59d]/50 rounded-3xl sm:rounded-full p-1.5 pl-4 shadow-xl transition-colors"
                 >
                   <Dumbbell className="w-4 h-4 text-[#2ee59d] shrink-0" />
                   <input
                     type="text"
                     value={gymSearchInput}
                     onChange={(e) => setGymSearchInput(e.target.value)}
-                    placeholder="내가 고민 중인 헬스장 직접 입력 (예: 스포애니 안암, 에이블짐, 고대 체육관)"
-                    className="flex-1 bg-transparent text-xs sm:text-sm text-[#f5f7fa] placeholder:text-[#646e80] focus:outline-none py-2.5"
+                    placeholder="내가 다니는·고민 중인 헬스장 이름 검색 (네이버·카카오·지도)"
+                    className="flex-1 min-w-[180px] bg-transparent text-xs sm:text-sm text-[#f5f7fa] placeholder:text-[#646e80] focus:outline-none py-2.5"
                   />
-                  <button
-                    type="submit"
-                    disabled={resolvingGym || !gymSearchInput.trim()}
-                    className="px-4 py-2.5 rounded-full bg-[#2ee59d] text-[#0b0d11] text-xs font-bold hover:brightness-110 disabled:opacity-35 transition-all inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                  >
-                    {resolvingGym ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Search className="w-3.5 h-3.5" />
-                    )}
-                    내 헬스장 지정
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleFindNearbyGyms}
+                      disabled={loadingNearbyGyms}
+                      className="px-3.5 py-2.5 rounded-full bg-white/[0.06] text-[#cfd6e3] text-xs font-semibold hover:bg-white/[0.12] hover:text-white disabled:opacity-40 transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {loadingNearbyGyms ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <LocateFixed className="w-3.5 h-3.5 text-[#2ee59d]" />
+                      )}
+                      주변 탐색
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={resolvingGym || !gymSearchInput.trim()}
+                      className="px-4 py-2.5 rounded-full bg-[#2ee59d] text-[#0b0d11] text-xs font-bold hover:brightness-110 disabled:opacity-35 transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {resolvingGym ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Search className="w-3.5 h-3.5" />
+                      )}
+                      검색
+                    </button>
+                  </div>
                 </form>
+
+                {/* 다중 후보 선택 리스트 (네이버·카카오·OSM 결과) */}
+                {placeCandidates.length > 0 && (
+                  <div className="bg-[#13161d] border border-white/[0.1] rounded-3xl p-3 space-y-2 shadow-2xl">
+                    <div className="flex items-center justify-between px-2 pt-0.5">
+                      <span className="text-[11px] font-semibold text-[#cfd6e3]">
+                        검색된 헬스장 후보 ({placeCandidates.length}곳) — 하나를 선택하세요
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPlaceCandidates([])}
+                        className="text-[11px] text-[#646e80] hover:text-white cursor-pointer"
+                      >
+                        닫기
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-56 overflow-y-auto">
+                      {placeCandidates.map((c, idx) => (
+                        <button
+                          key={`${c.name}-${idx}`}
+                          type="button"
+                          onClick={() => handleSelectPlaceCandidate(c)}
+                          className="text-left px-3.5 py-2.5 rounded-2xl bg-[#0b0d11] border border-white/[0.07] hover:border-[#2ee59d]/50 hover:bg-white/[0.04] transition-all cursor-pointer flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                                  c.source === "naver"
+                                    ? "bg-[#03c75a]/18 text-[#03c75a]"
+                                    : c.source === "kakao"
+                                      ? "bg-[#fee500]/18 text-[#fee500]"
+                                      : "bg-white/[0.08] text-[#9aa3b2]"
+                                }`}
+                              >
+                                {c.source === "naver"
+                                  ? "네이버"
+                                  : c.source === "kakao"
+                                    ? "카카오"
+                                    : "OSM"}
+                              </span>
+                              <span className="text-xs font-bold text-[#f5f7fa] truncate">
+                                {c.name}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-[#646e80] truncate">
+                              {c.address}
+                            </div>
+                          </div>
+                          {typeof c.distanceM === "number" && (
+                            <span className="text-[11px] font-semibold tabular-nums text-[#2ee59d] shrink-0">
+                              {c.distanceM >= 1000
+                                ? `${(c.distanceM / 1000).toFixed(1)}km`
+                                : `${c.distanceM}m`}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {placeSearchHint && (
+                  <p className="px-2 text-[11px] text-[#646e80]">
+                    {placeSearchHint}
+                  </p>
+                )}
 
                 {gymSearchNote && (
                   <div className="flex items-center justify-between gap-2 px-4 py-2.5 rounded-2xl bg-[#2ee59d]/10 border border-[#2ee59d]/25 text-xs text-[#2ee59d]">
@@ -1079,116 +1253,131 @@ export function GhostGymWorkbench({
                 </div>
               </div>
 
-              {/* 접이식 세부 조건 + Step 3 진입 CTA */}
-              <div className="space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <button
-                    type="button"
-                    onClick={() => setShowAdvancedOptions((v) => !v)}
-                    className="inline-flex items-center gap-2 text-xs font-medium text-[#9aa3b2] hover:text-white transition-colors cursor-pointer self-start"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5" />
-                    <span>
-                      기본 조건: {FITNESS_CATEGORY_META[categoryKey].shortLabel} ·{" "}
-                      {months}개월 · 월 {(monthlyFee / 10000).toFixed(1)}만 원
+              {/* 투명한 회비 입력 카드 (항상 노출 — 통상 평균 시세 vs 실제 회비 직접 입력 명시) */}
+              <div className="bg-[#13161d] border border-white/[0.08] rounded-[26px] p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#f5f7fa]">
+                      <Wallet className="w-3.5 h-3.5 text-[#2ee59d]" />
+                      내가 결제할 회비 조건
                     </span>
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 transition-transform ${
-                        showAdvancedOptions ? "rotate-180" : ""
+                    <span
+                      className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                        isCustomFee
+                          ? "bg-[#2ee59d]/12 text-[#2ee59d] border-[#2ee59d]/30"
+                          : "bg-white/[0.04] text-[#9aa3b2] border-white/[0.08]"
                       }`}
-                    />
-                  </button>
+                    >
+                      {isCustomFee
+                        ? "직접 입력한 실제 회비 기준"
+                        : `전국 평균 시세 기준 (월 ${(FITNESS_CATEGORY_META[categoryKey].defaultFee / 10000).toFixed(1)}만) · 실제 회비로 수정 가능`}
+                    </span>
+                  </div>
 
-                  <button
-                    type="button"
-                    disabled={loading || !selectedResult}
-                    onClick={handleStartWalk}
-                    className="px-7 py-4 rounded-2xl bg-[#f5f7fa] text-[#0b0d11] font-bold text-sm inline-flex items-center justify-center gap-2 hover:bg-white transition-all disabled:opacity-45 cursor-pointer shadow-lg"
-                  >
-                    {loading ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        실제 도보 경로·언덕 계산 중...
-                      </>
-                    ) : (
-                      <>
-                        {selectedResult
-                          ? `"${selectedResult.gym.name}"까지 유령 걷기 시작`
-                          : "유령 걷기 시작"}
-                        <ArrowRight className="w-4 h-4" />
-                      </>
-                    )}
-                  </button>
+                  {selectedResult && (
+                    <a
+                      href={`https://map.naver.com/p/search/${encodeURIComponent(
+                        `${selectedResult.gym.regionLabel} ${selectedResult.gym.name}`
+                      )}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#9aa3b2] hover:text-[#2ee59d] transition-colors"
+                    >
+                      네이버 플레이스 가격 확인
+                      <ArrowUpRight className="w-3 h-3" />
+                    </a>
+                  )}
                 </div>
 
-                {showAdvancedOptions && (
-                  <div className="bg-[#13161d] border border-white/[0.07] rounded-3xl p-5 grid grid-cols-1 md:grid-cols-3 gap-5">
-                    <div className="space-y-2">
-                      <div className="text-xs font-medium text-[#9aa3b2]">종목</div>
-                      <div className="grid grid-cols-3 gap-1 bg-[#0b0d11] p-1 rounded-xl border border-white/[0.06]">
-                        {CATEGORIES.map((cat) => (
-                          <button
-                            key={cat}
-                            type="button"
-                            onClick={() => handleSelectCategory(cat)}
-                            className={`py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
-                              categoryKey === cat
-                                ? "bg-[#f5f7fa] text-[#0b0d11]"
-                                : "text-[#9aa3b2]"
-                            }`}
-                          >
-                            {FITNESS_CATEGORY_META[cat].shortLabel}
-                          </button>
-                        ))}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+                  {/* 종목 */}
+                  <div className="md:col-span-3 space-y-1.5">
+                    <div className="text-[11px] text-[#9aa3b2]">종목</div>
+                    <div className="grid grid-cols-3 gap-1 bg-[#0b0d11] p-1 rounded-xl border border-white/[0.06]">
+                      {CATEGORIES.map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => handleSelectCategory(cat)}
+                          className={`py-1.5 text-[11px] font-semibold rounded-lg cursor-pointer transition-colors ${
+                            categoryKey === cat
+                              ? "bg-[#f5f7fa] text-[#0b0d11]"
+                              : "text-[#9aa3b2] hover:text-white"
+                          }`}
+                        >
+                          {FITNESS_CATEGORY_META[cat].shortLabel}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* 월 회비 (원탭 프리셋 + 직접 숫자 입력) */}
+                  <div className="md:col-span-5 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[#9aa3b2]">월 회비 (직접 입력 가능)</span>
+                      <span className="text-[#cfd6e3] font-semibold tabular-nums">
+                        총 {(monthlyFee * months).toLocaleString()}원
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1 bg-[#0b0d11] border border-white/[0.12] focus-within:border-[#2ee59d]/60 rounded-xl px-2.5 py-1.5 w-28 shrink-0">
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          step="0.5"
+                          min="1"
+                          max="100"
+                          aria-label="월 회비 만원 단위"
+                          value={feeInputMan}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setFeeInputMan(raw);
+                            const num = parseFloat(raw);
+                            if (Number.isFinite(num) && num >= 1 && num <= 100) {
+                              const won = Math.round(num * 10000);
+                              setMonthlyFee(won);
+                              setIsCustomFee(
+                                won !== FITNESS_CATEGORY_META[categoryKey].defaultFee
+                              );
+                              runSimulation({ nextMonthlyFee: won });
+                            }
+                          }}
+                          className="w-full bg-transparent text-xs font-bold tabular-nums text-[#f5f7fa] focus:outline-none"
+                        />
+                        <span className="text-[11px] text-[#646e80] shrink-0">만/월</span>
+                      </div>
+                      <div className="flex-1 grid grid-cols-4 gap-1">
+                        {FEE_PRESETS_BY_CATEGORY[categoryKey].map((preset) => {
+                          const active = monthlyFee === preset;
+                          return (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() =>
+                                applyMonthlyFee(
+                                  preset,
+                                  preset !== FITNESS_CATEGORY_META[categoryKey].defaultFee
+                                )
+                              }
+                              className={`py-1.5 text-[11px] font-semibold rounded-xl border cursor-pointer tabular-nums transition-colors ${
+                                active
+                                  ? "bg-white/[0.14] text-white border-white/30"
+                                  : "bg-[#0b0d11] text-[#9aa3b2] border-white/[0.06] hover:text-white"
+                              }`}
+                            >
+                              {(preset / 10000).toFixed(1).replace(/\.0$/, "")}만
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
+                  </div>
 
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-[#9aa3b2]">월 회비 · 기간</span>
-                        <span className="font-semibold tabular-nums">
-                          {(monthlyFee / 10000).toFixed(1)}만 × {months}개월
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={30000}
-                        max={350000}
-                        step={5000}
-                        value={monthlyFee}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          setMonthlyFee(v);
-                          runSimulation({ nextMonthlyFee: v });
-                        }}
-                        className="w-full lifestyle-slider"
-                      />
-                      <div className="flex gap-1.5 pt-1">
-                        {[1, 3, 6, 12].map((m) => (
-                          <button
-                            key={m}
-                            type="button"
-                            onClick={() => {
-                              setMonths(m);
-                              runSimulation({ nextMonths: m });
-                            }}
-                            className={`flex-1 py-1 text-[11px] font-semibold rounded-lg border cursor-pointer ${
-                              months === m
-                                ? "bg-white/[0.12] text-white border-white/25"
-                                : "bg-[#0b0d11] text-[#646e80] border-white/[0.06]"
-                            }`}
-                          >
-                            {m}개월
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      <div className="text-xs font-medium text-[#9aa3b2]">
-                        운동 성향
-                      </div>
-                      <div className="flex flex-wrap gap-2">
+                  {/* 기간 + 성향 */}
+                  <div className="md:col-span-4 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[#9aa3b2]">등록 기간</span>
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => {
@@ -1196,13 +1385,11 @@ export function GhostGymWorkbench({
                             setPrefersEvening(next);
                             runSimulation({ nextEvening: next });
                           }}
-                          className={`px-3 py-1.5 rounded-full text-xs border cursor-pointer ${
-                            prefersEvening
-                              ? "bg-white/[0.1] text-white border-white/20"
-                              : "bg-[#0b0d11] text-[#646e80] border-white/[0.06]"
+                          className={`text-[10px] cursor-pointer ${
+                            prefersEvening ? "text-[#2ee59d]" : "text-[#646e80]"
                           }`}
                         >
-                          {prefersEvening ? "✓ " : ""}야간 운동
+                          {prefersEvening ? "✓ 야간" : "야간"}
                         </button>
                         <button
                           type="button"
@@ -1211,18 +1398,70 @@ export function GhostGymWorkbench({
                             setRainSensitive(next);
                             runSimulation({ nextRain: next });
                           }}
-                          className={`px-3 py-1.5 rounded-full text-xs border cursor-pointer ${
-                            rainSensitive
-                              ? "bg-white/[0.1] text-white border-white/20"
-                              : "bg-[#0b0d11] text-[#646e80] border-white/[0.06]"
+                          className={`text-[10px] cursor-pointer ${
+                            rainSensitive ? "text-[#2ee59d]" : "text-[#646e80]"
                           }`}
                         >
-                          {rainSensitive ? "✓ " : ""}우천 시 휴식
+                          {rainSensitive ? "✓ 우천휴식" : "우천휴식"}
                         </button>
                       </div>
                     </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {[1, 3, 6, 12].map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => {
+                            setMonths(m);
+                            runSimulation({ nextMonths: m });
+                          }}
+                          className={`py-1.5 text-[11px] font-semibold rounded-xl border cursor-pointer transition-colors ${
+                            months === m
+                              ? "bg-[#f5f7fa] text-[#0b0d11] border-[#f5f7fa]"
+                              : "bg-[#0b0d11] text-[#9aa3b2] border-white/[0.06] hover:text-white"
+                          }`}
+                        >
+                          {m}개월
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                )}
+                </div>
+              </div>
+
+              {/* Step 3 진입 CTA */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
+                <div className="text-xs text-[#9aa3b2]">
+                  선택된 코스:{" "}
+                  <strong className="text-[#f5f7fa]">{originLabel}</strong> →{" "}
+                  <strong className="text-[#2ee59d]">
+                    {selectedResult?.gym.name ?? "헬스장"}
+                  </strong>
+                  <span className="text-[#646e80] ml-2 tabular-nums">
+                    ({months}개월 · 총 {(monthlyFee * months).toLocaleString()}원)
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={loading || !selectedResult}
+                  onClick={handleStartWalk}
+                  className="px-7 py-4 rounded-2xl bg-[#f5f7fa] text-[#0b0d11] font-bold text-sm inline-flex items-center justify-center gap-2 hover:bg-white transition-all disabled:opacity-45 cursor-pointer shadow-lg"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      실제 도보 경로·언덕 계산 중...
+                    </>
+                  ) : (
+                    <>
+                      {selectedResult
+                        ? `"${selectedResult.gym.name}"까지 유령 걷기 시작`
+                        : "유령 걷기 시작"}
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
               </div>
             </section>
           )}
@@ -1504,9 +1743,13 @@ export function GhostGymWorkbench({
                     </div>
 
                     <div className="space-y-2.5 text-xs">
-                      <div className="flex justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="text-[#9aa3b2]">
-                          총 결제 예정 ({months}개월)
+                          총 결제 예정 ({months}개월 ·{" "}
+                          <span className="text-[#cfd6e3]">
+                            {isCustomFee ? "직접 입력 회비" : "평균 시세 기준"}
+                          </span>
+                          )
                         </span>
                         <span className="font-semibold tabular-nums">
                           {selectedResult.totalMembershipCost.toLocaleString()}원

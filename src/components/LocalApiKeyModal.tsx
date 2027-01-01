@@ -8,6 +8,7 @@ import {
   KeyRound,
   Loader2,
   Map,
+  Search,
   Sparkles,
   X,
 } from "lucide-react";
@@ -21,12 +22,19 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [hasNaverKey, setHasNaverKey] = useState(false);
   const [hasNaverSecret, setHasNaverSecret] = useState(false);
+  const [hasNaverSearch, setHasNaverSearch] = useState(false);
+  const [hasKakaoKey, setHasKakaoKey] = useState(false);
   const [hasGeminiKey, setHasGeminiKey] = useState(false);
   const [masked, setMasked] = useState<string | null>(null);
+
   const [apiKey, setApiKey] = useState("");
+  const [naverSearchId, setNaverSearchId] = useState("");
+  const [naverSearchSecret, setNaverSearchSecret] = useState("");
+  const [kakaoKey, setKakaoKey] = useState("");
   const [naverId, setNaverId] = useState("");
   const [naverSecret, setNaverSecret] = useState("");
   const [geminiKey, setGeminiKey] = useState("");
+
   const [showKey, setShowKey] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -40,6 +48,8 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
         setHasKey(Boolean(data.hasKey));
         setHasNaverKey(Boolean(data.hasNaverMapKey));
         setHasNaverSecret(Boolean(data.hasNaverDirectionsSecret));
+        setHasNaverSearch(Boolean(data.hasNaverSearchKey));
+        setHasKakaoKey(Boolean(data.hasKakaoKey));
         setHasGeminiKey(Boolean(data.hasGeminiKey));
         setMasked(data.masked ?? null);
         if (!data.hasKey) setOpen(true);
@@ -50,9 +60,19 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
     };
   }, []);
 
+  const hasAnyInput = Boolean(
+    apiKey.trim() ||
+      naverSearchId.trim() ||
+      naverSearchSecret.trim() ||
+      kakaoKey.trim() ||
+      naverId.trim() ||
+      naverSecret.trim() ||
+      geminiKey.trim()
+  );
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!apiKey.trim() && !naverId.trim() && !naverSecret.trim() && !geminiKey.trim()) return;
+    if (!hasAnyInput) return;
     setSaving(true);
     setFeedback(null);
     try {
@@ -61,6 +81,9 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           apiKey: apiKey.trim() || undefined,
+          naverSearchClientId: naverSearchId.trim() || undefined,
+          naverSearchClientSecret: naverSearchSecret.trim() || undefined,
+          kakaoRestApiKey: kakaoKey.trim() || undefined,
           naverMapClientId: naverId.trim() || undefined,
           naverMapClientSecret: naverSecret.trim() || undefined,
           geminiApiKey: geminiKey.trim() || undefined,
@@ -75,6 +98,15 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
         setHasKey(true);
         setMasked(data.masked);
         setApiKey("");
+      }
+      if (naverSearchId.trim() || naverSearchSecret.trim()) {
+        setHasNaverSearch(true);
+        setNaverSearchId("");
+        setNaverSearchSecret("");
+      }
+      if (kakaoKey.trim()) {
+        setHasKakaoKey(true);
+        setKakaoKey("");
       }
       if (naverId.trim()) {
         setHasNaverKey(true);
@@ -116,11 +148,11 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
 
       {open && (
         <div className="fixed inset-0 z-[1000] bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-[#13161d] border border-white/[0.1] rounded-3xl shadow-2xl p-6 text-[#f5f7fa]">
+          <div className="w-full max-w-md max-h-[88vh] overflow-y-auto bg-[#13161d] border border-white/[0.1] rounded-3xl shadow-2xl p-6 text-[#f5f7fa]">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="text-[11px] text-[#2ee59d] font-medium">
-                  Local Dev · .env.local
+                  Local Dev · .env.local (서버 전용)
                 </div>
                 <h3 className="mt-0.5 text-lg font-bold tracking-tight">
                   API 연동 설정
@@ -137,6 +169,7 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
             </div>
 
             <form onSubmit={handleSave} className="mt-5 space-y-4">
+              {/* GenRank */}
               <div>
                 <label className="flex items-center justify-between text-xs font-medium mb-1.5">
                   <span>GenRank API v2 Key</span>
@@ -159,61 +192,110 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
                     onClick={() => setShowKey((s) => !s)}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-[#646e80] hover:text-white cursor-pointer"
                   >
-                    {showKey ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
+                    {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
 
-              <div>
-                <label className="flex items-center justify-between text-xs font-medium mb-1.5">
+              {/* 네이버 지역 검색 API */}
+              <div className="pt-3 border-t border-white/[0.06] space-y-2">
+                <label className="flex items-center justify-between text-xs font-medium">
                   <span className="inline-flex items-center gap-1.5">
-                    <Map className="w-3.5 h-3.5 text-[#9aa3b2]" />
-                    네이버 지도 Client ID (선택)
+                    <Search className="w-3.5 h-3.5 text-[#2ee59d]" />
+                    네이버 지역 검색 API (전국 헬스장 검색)
                   </span>
-                  {hasNaverKey && (
+                  {hasNaverSearch && (
                     <span className="text-[11px] text-[#2ee59d]">설정됨</span>
                   )}
                 </label>
-                <input
-                  type="text"
-                  value={naverId}
-                  onChange={(e) => setNaverId(e.target.value)}
-                  placeholder="NCP Maps Client ID"
-                  className="w-full px-3.5 py-2.5 text-xs bg-[#0b0d11] border border-white/[0.09] rounded-xl text-white placeholder:text-[#5b6475] focus:outline-none focus:border-white/30"
-                />
-                <p className="mt-1 text-[11px] text-[#646e80]">
-                  NCP Web 서비스 URL에 <code className="text-[#cfd6e3]">http://127.0.0.1:3001</code> 등록 필요
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={naverSearchId}
+                    onChange={(e) => setNaverSearchId(e.target.value)}
+                    placeholder="Client ID"
+                    className="w-full px-3 py-2 text-xs bg-[#0b0d11] border border-white/[0.09] rounded-xl text-white placeholder:text-[#5b6475] focus:outline-none focus:border-white/30"
+                  />
+                  <input
+                    type="password"
+                    value={naverSearchSecret}
+                    onChange={(e) => setNaverSearchSecret(e.target.value)}
+                    placeholder="Client Secret"
+                    className="w-full px-3 py-2 text-xs bg-[#0b0d11] border border-white/[0.09] rounded-xl text-white placeholder:text-[#5b6475] focus:outline-none focus:border-white/30"
+                  />
+                </div>
+                <p className="text-[11px] text-[#646e80]">
+                  developers.naver.com 검색 API · 네이버 지도 등록 헬스장 검색
                 </p>
               </div>
 
+              {/* 카카오 로컬 API */}
               <div>
                 <label className="flex items-center justify-between text-xs font-medium mb-1.5">
                   <span className="inline-flex items-center gap-1.5">
-                    <Map className="w-3.5 h-3.5 text-[#9aa3b2]" />
-                    네이버 길찾기 Secret (선택 · Directions 5)
+                    <Search className="w-3.5 h-3.5 text-[#9aa3b2]" />
+                    카카오 로컬 REST API Key (주변 헬스장 거리순)
                   </span>
-                  {hasNaverSecret && (
+                  {hasKakaoKey && (
                     <span className="text-[11px] text-[#2ee59d]">설정됨</span>
                   )}
                 </label>
                 <input
                   type="password"
-                  value={naverSecret}
-                  onChange={(e) => setNaverSecret(e.target.value)}
-                  placeholder="NCP Client Secret (미입력 시 OSRM 도보 경로 자동 사용)"
+                  value={kakaoKey}
+                  onChange={(e) => setKakaoKey(e.target.value)}
+                  placeholder="Kakao Developers REST API Key"
                   className="w-full px-3.5 py-2.5 text-xs bg-[#0b0d11] border border-white/[0.09] rounded-xl text-white placeholder:text-[#5b6475] focus:outline-none focus:border-white/30"
                 />
               </div>
 
+              {/* NCP 네이버 지도 & 길찾기 */}
+              <div className="pt-3 border-t border-white/[0.06] space-y-2.5">
+                <div>
+                  <label className="flex items-center justify-between text-xs font-medium mb-1.5">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Map className="w-3.5 h-3.5 text-[#9aa3b2]" />
+                      NCP 네이버 지도 Client ID (선택)
+                    </span>
+                    {hasNaverKey && (
+                      <span className="text-[11px] text-[#2ee59d]">설정됨</span>
+                    )}
+                  </label>
+                  <input
+                    type="text"
+                    value={naverId}
+                    onChange={(e) => setNaverId(e.target.value)}
+                    placeholder="NCP Maps Client ID"
+                    className="w-full px-3.5 py-2.5 text-xs bg-[#0b0d11] border border-white/[0.09] rounded-xl text-white placeholder:text-[#5b6475] focus:outline-none focus:border-white/30"
+                  />
+                </div>
+
+                <div>
+                  <label className="flex items-center justify-between text-xs font-medium mb-1.5">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Map className="w-3.5 h-3.5 text-[#9aa3b2]" />
+                      NCP 길찾기 Directions 5 Secret (선택)
+                    </span>
+                    {hasNaverSecret && (
+                      <span className="text-[11px] text-[#2ee59d]">설정됨</span>
+                    )}
+                  </label>
+                  <input
+                    type="password"
+                    value={naverSecret}
+                    onChange={(e) => setNaverSecret(e.target.value)}
+                    placeholder="NCP Client Secret (미입력 시 OSRM 도보 자동 사용)"
+                    className="w-full px-3.5 py-2.5 text-xs bg-[#0b0d11] border border-white/[0.09] rounded-xl text-white placeholder:text-[#5b6475] focus:outline-none focus:border-white/30"
+                  />
+                </div>
+              </div>
+
+              {/* Gemini */}
               <div>
                 <label className="flex items-center justify-between text-xs font-medium mb-1.5">
                   <span className="inline-flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-[#9aa3b2]" />
-                    Gemini API Key (선택 · 자연어 위치 해석 강화)
+                    Gemini API Key (선택 · 자연어 위치 해석)
                   </span>
                   {hasGeminiKey && (
                     <span className="text-[11px] text-[#2ee59d]">설정됨</span>
@@ -251,7 +333,7 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
                 </button>
                 <button
                   type="submit"
-                  disabled={saving || (!apiKey.trim() && !naverId.trim() && !naverSecret.trim() && !geminiKey.trim())}
+                  disabled={saving || !hasAnyInput}
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#f5f7fa] text-[#0b0d11] rounded-full hover:bg-white disabled:opacity-35 cursor-pointer"
                 >
                   {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
