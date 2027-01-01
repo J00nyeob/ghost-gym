@@ -65,6 +65,9 @@ interface NaverMapInstance {
   destroy?: () => void;
 }
 
+// 세션 중 네이버 지도 도메인 인증 실패 시 불필요한 재시도·크래시 방지
+let naverAuthFailedInSession = false;
+
 function buildGhostMarkerHtml(pt: ActiveRunnerPoint): string {
   const stage = getGhostStageByHp(pt.hp);
   let bubbleText = stage.mapBubble;
@@ -127,19 +130,23 @@ export default function GymRouteMap({
   onPickGymCoordRef.current = onPickGymCoord;
 
   const [naverClientId, setNaverClientId] = useState<string | null>(
-    process.env.NEXT_PUBLIC_NAVER_MAP_CLIENT_ID || null
+    naverAuthFailedInSession
+      ? null
+      : process.env.NEXT_PUBLIC_NAVER_MAP_CLIENT_ID || null
   );
   const [mapEngine, setMapEngine] = useState<"naver" | "osm">(
-    process.env.NEXT_PUBLIC_NAVER_MAP_CLIENT_ID ? "naver" : "osm"
+    !naverAuthFailedInSession && process.env.NEXT_PUBLIC_NAVER_MAP_CLIENT_ID
+      ? "naver"
+      : "osm"
   );
   const [naverReady, setNaverReady] = useState(false);
 
   useEffect(() => {
-    if (naverClientId) return;
+    if (naverAuthFailedInSession || naverClientId) return;
     fetch("/api/local-key")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (d?.naverMapClientId) {
+        if (!naverAuthFailedInSession && d?.naverMapClientId) {
           setNaverClientId(d.naverMapClientId);
           setMapEngine("naver");
         }
@@ -148,9 +155,23 @@ export default function GymRouteMap({
   }, [naverClientId]);
 
   useEffect(() => {
-    if (mapEngine !== "naver" || !naverClientId) return;
+    if (mapEngine !== "naver" || !naverClientId || naverAuthFailedInSession) return;
 
-    window.navermap_authFailure = () => setMapEngine("osm");
+    window.navermap_authFailure = () => {
+      naverAuthFailedInSession = true;
+      try {
+        naverRunnerRef.current?.setMap(null);
+      } catch {}
+      naverRunnerRef.current = null;
+      for (const ov of naverOverlaysRef.current) {
+        try {
+          ov.setMap(null);
+        } catch {}
+      }
+      naverOverlaysRef.current = [];
+      naverMapRef.current = null;
+      setMapEngine("osm");
+    };
 
     if (window.naver?.maps) {
       setNaverReady(true);
@@ -167,10 +188,13 @@ export default function GymRouteMap({
       )}`;
       script.async = true;
       script.onload = () => {
-        if (window.naver?.maps) setNaverReady(true);
+        if (!naverAuthFailedInSession && window.naver?.maps) setNaverReady(true);
         else setMapEngine("osm");
       };
-      script.onerror = () => setMapEngine("osm");
+      script.onerror = () => {
+        naverAuthFailedInSession = true;
+        setMapEngine("osm");
+      };
       document.head.appendChild(script);
     }
   }, [mapEngine, naverClientId]);
@@ -512,13 +536,27 @@ export default function GymRouteMap({
 
   useEffect(() => {
     return () => {
-      leafletRunnerRef.current?.remove();
+      try {
+        leafletRunnerRef.current?.remove();
+      } catch {}
       leafletRunnerRef.current = null;
-      leafletMapRef.current?.remove();
+      try {
+        leafletMapRef.current?.remove();
+      } catch {}
       leafletMapRef.current = null;
-      naverRunnerRef.current?.setMap(null);
+      try {
+        naverRunnerRef.current?.setMap(null);
+      } catch {}
       naverRunnerRef.current = null;
-      naverMapRef.current?.destroy?.();
+      for (const ov of naverOverlaysRef.current) {
+        try {
+          ov.setMap(null);
+        } catch {}
+      }
+      naverOverlaysRef.current = [];
+      try {
+        naverMapRef.current?.destroy?.();
+      } catch {}
       naverMapRef.current = null;
     };
   }, []);

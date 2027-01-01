@@ -30,10 +30,10 @@ AI에게 "신촌/안암/관악/강남 헬스장 추천해 줘"라고 물으면 �
 - `GET /api/v2/questions/services-fitness-{gyms|pt|yoga}--{regionKey}/results?language=ko` — 권역별 AI 추천 지점 순위, 언급 빈도, AI 원문 답변 및 인용 출처 조회
 
 ### 결합한 외부 데이터 / API
-- **OSRM Foot Routing** (`routing.openstreetmap.de`) / **NCP Directions 5 (선택)** — 실제 보행자 도보 경로·거리·소요시간
+- **TMAP 보행자 도보 경로 API (`apis.openapi.sk.com/tmap/routes/pedestrian`)** / **OSRM Foot Routing** / **NCP Directions 5** — 국내 골목·계단·횡단보도 포함 실제 보행자 경로·거리·소요시간
+- **TMAP POI 통합 검색 API (`apis.openapi.sk.com/tmap/pois`)** / **네이버 지역 검색** / **카카오 로컬** / **OpenStreetMap Overpass·Nominatim** — 사용자가 직접 다니거나 고민 중인 전국 동네 헬스장 다중 후보 검색 및 주변 탐색
 - **Open-Meteo Elevation API** (`api.open-meteo.com/v1/elevation`) — 경로 구간별 실제 해발고도(m) 및 최대 경사도(%)
-- **네이버 지역 검색 API / 카카오 로컬 API (선택) + OpenStreetMap Overpass·Nominatim** — 사용자가 직접 다니거나 고민 중인 전국 헬스장 다중 후보 검색
-- **네이버 지도 SDK (선택) + 다크 한글 OpenStreetMap (Leaflet)** — 인터랙티브 지도 및 실시간 3D 유령 마커
+- **NCP 네이버 지도 SDK (선택) + 다크 한글 OpenStreetMap (Leaflet)** — 인터랙티브 지도 및 실시간 3D 유령 마커
 
 ---
 

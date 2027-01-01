@@ -61,42 +61,110 @@ export async function computeWalkRouteMetrics(
   let routeCoords: [number, number][] = interpolateLine(origin, target, 10);
   let distanceM = Math.round(haversineM(origin, target) * 1.24);
   let durationMin = Math.max(1, Math.round((distanceM / 76) * 10) / 10);
-  let routeSource: "osrm" | "naver" | "estimated" = "estimated";
+  let routeSource: "tmap" | "osrm" | "naver" | "estimated" = "estimated";
 
-  // 1. OSRM 보행자 도보 경로 조회 (타임아웃 2.8초)
-  try {
-    const osrmUrl = `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${origin.lng},${origin.lat};${target.lng},${target.lat}?overview=full&geometries=geojson`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2800);
-    const res = await fetch(osrmUrl, {
-      signal: controller.signal,
-      next: { revalidate: 86400 },
-    });
-    clearTimeout(timer);
-    if (res.ok) {
-      const json = await res.json();
-      const first = json?.routes?.[0];
-      if (first?.geometry?.coordinates?.length >= 2) {
-        routeCoords = first.geometry.coordinates.map(
-          ([lng, lat]: [number, number]) => [lat, lng] as [number, number]
-        );
-        distanceM = Math.max(30, Math.round(first.distance));
-        // 한국 보행 속도(신호등 포함 약 75m/min)로 보정
-        durationMin = Math.max(
-          1,
-          Math.round((Math.max(first.duration / 60, distanceM / 78)) * 10) / 10
-        );
-        routeSource = "osrm";
+  // 1-a. TMAP 보행자 도보 경로 API (국내 골목·계단·횡단보도·육교 반영 최우선)
+  const tmapKey = process.env.TMAP_APP_KEY?.trim();
+  if (tmapKey) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      const res = await fetch(
+        "https://apis.openapi.sk.com/tmap/routes/pedestrian?version=1",
+        {
+          method: "POST",
+          headers: {
+            appKey: tmapKey,
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({
+            startX: origin.lng,
+            startY: origin.lat,
+            endX: target.lng,
+            endY: target.lat,
+            startName: encodeURIComponent("출발지"),
+            endName: encodeURIComponent("헬스장"),
+            reqCoordType: "WGS84GEO",
+            resCoordType: "WGS84GEO",
+          }),
+          signal: controller.signal,
+        }
+      );
+      clearTimeout(timer);
+      if (res.ok) {
+        const json = await res.json();
+        const features = Array.isArray(json?.features) ? json.features : [];
+        const extracted: [number, number][] = [];
+        let totalDist = 0;
+        let totalSec = 0;
+        for (const feat of features) {
+          const props = feat?.properties;
+          if (!totalDist && typeof props?.totalDistance === "number") {
+            totalDist = props.totalDistance;
+          }
+          if (!totalSec && typeof props?.totalTime === "number") {
+            totalSec = props.totalTime;
+          }
+          if (feat?.geometry?.type === "LineString" && Array.isArray(feat.geometry.coordinates)) {
+            for (const pair of feat.geometry.coordinates) {
+              if (Array.isArray(pair) && pair.length >= 2) {
+                extracted.push([Number(pair[1]), Number(pair[0])]);
+              }
+            }
+          }
+        }
+        if (extracted.length >= 2) {
+          routeCoords = extracted;
+          if (totalDist > 0) distanceM = Math.max(30, Math.round(totalDist));
+          durationMin =
+            totalSec > 0
+              ? Math.max(1, Math.round((totalSec / 60) * 10) / 10)
+              : Math.max(1, Math.round((distanceM / 76) * 10) / 10);
+          routeSource = "tmap";
+        }
       }
+    } catch {
+      // fallback to OSRM below
     }
-  } catch {
-    // fallback below
   }
 
-  // 1-b. 네이버 클라우드 Directions 5 API 보조 (OSRM 실패 & 키 설정 시)
+  // 1-b. OSRM 보행자 도보 경로 조회 (TMAP 미설정 또는 실패 시 폴백, 타임아웃 2.8초)
+  if (routeSource === "estimated") {
+    try {
+      const osrmUrl = `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${origin.lng},${origin.lat};${target.lng},${target.lat}?overview=full&geometries=geojson`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2800);
+      const res = await fetch(osrmUrl, {
+        signal: controller.signal,
+        next: { revalidate: 86400 },
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const json = await res.json();
+        const first = json?.routes?.[0];
+        if (first?.geometry?.coordinates?.length >= 2) {
+          routeCoords = first.geometry.coordinates.map(
+            ([lng, lat]: [number, number]) => [lat, lng] as [number, number]
+          );
+          distanceM = Math.max(30, Math.round(first.distance));
+          // 한국 보행 속도(신호등 포함 약 75m/min)로 보정
+          durationMin = Math.max(
+            1,
+            Math.round(Math.max(first.duration / 60, distanceM / 78) * 10) / 10
+          );
+          routeSource = "osrm";
+        }
+      }
+    } catch {
+      // fallback below
+    }
+  }
+
+  // 1-c. 네이버 클라우드 Directions 5 API 보조 (TMAP & OSRM 실패 & 키 설정 시)
   const naverId = process.env.NEXT_PUBLIC_NAVER_MAP_CLIENT_ID?.trim();
   const naverSecret = process.env.NAVER_MAP_CLIENT_SECRET?.trim();
-  if (routeSource !== "osrm" && naverId && naverSecret) {
+  if (routeSource === "estimated" && naverId && naverSecret) {
     try {
       const naverUrl = `https://maps.apigw.ntruss.com/map-direction/v1/driving?start=${origin.lng},${origin.lat}&goal=${target.lng},${target.lat}&option=trafast`;
       const controller = new AbortController();

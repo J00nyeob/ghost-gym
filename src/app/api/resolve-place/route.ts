@@ -7,7 +7,7 @@ export interface PlaceCandidate {
   category?: string;
   coord: LatLng;
   distanceM?: number;
-  source: "naver" | "kakao" | "osm";
+  source: "tmap" | "naver" | "kakao" | "osm";
   naverPlaceUrl: string;
 }
 
@@ -54,6 +54,100 @@ function parseNaverWgs84(mapx?: string, mapy?: string): LatLng | null {
     };
   }
   return null;
+}
+
+async function searchTmapPois(
+  query: string,
+  near?: LatLng,
+  nearbyOnly = false
+): Promise<PlaceCandidate[]> {
+  const tmapKey = process.env.TMAP_APP_KEY?.trim();
+  if (!tmapKey) return [];
+
+  try {
+    const params = new URLSearchParams({
+      version: "1",
+      searchKeyword: query,
+      count: nearbyOnly ? "14" : "10",
+      resCoordType: "WGS84GEO",
+      reqCoordType: "WGS84GEO",
+    });
+    if (near) {
+      params.set("centerLon", String(near.lng));
+      params.set("centerLat", String(near.lat));
+      params.set("radius", nearbyOnly ? "3" : "10");
+      params.set("searchtypCd", nearbyOnly ? "R" : "A");
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const res = await fetch(
+      `https://apis.openapi.sk.com/tmap/pois?${params.toString()}`,
+      {
+        headers: {
+          appKey: tmapKey,
+          Accept: "application/json",
+        },
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timer);
+    if (!res.ok) return [];
+
+    const json = await res.json();
+    const pois = json?.searchPoiInfo?.pois?.poi;
+    if (!Array.isArray(pois)) return [];
+
+    const seen = new Set<string>();
+    const out: PlaceCandidate[] = [];
+
+    for (const p of pois) {
+      const name = String(p?.name || "").trim();
+      if (!name) continue;
+      // 주차장·입구 같은 부속 POI 필터링
+      if (/(주차장|출입구|입구|출구|매표소)$/.test(name)) continue;
+
+      const lat = parseFloat(p?.noorLat || p?.frontLat || "");
+      const lng = parseFloat(p?.noorLon || p?.frontLon || "");
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      const coord = {
+        lat: Number(lat.toFixed(5)),
+        lng: Number(lng.toFixed(5)),
+      };
+
+      const key = `${name}:${coord.lat.toFixed(4)}:${coord.lng.toFixed(4)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const newAddr = p?.newAddressList?.newAddress?.[0]?.fullAddressRoad;
+      const fallbackAddr = [
+        p?.upperAddrName,
+        p?.middleAddrName,
+        p?.roadName || p?.lowerAddrName,
+        p?.firstBuildNo,
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const address = String(newAddr || fallbackAddr || "").trim();
+
+      out.push({
+        name,
+        address,
+        category: p?.lowerBizName || p?.middleBizName || undefined,
+        coord,
+        distanceM: near ? haversineM(near, coord) : undefined,
+        source: "tmap",
+        naverPlaceUrl: buildNaverPlaceUrl(name, address),
+      });
+    }
+
+    if (near) {
+      out.sort((a, b) => (a.distanceM ?? 999999) - (b.distanceM ?? 999999));
+    }
+    return out.slice(0, nearbyOnly ? 10 : 8);
+  } catch {
+    return [];
+  }
 }
 
 async function searchNaverLocal(
@@ -339,11 +433,13 @@ export async function POST(req: Request) {
     const near = body.near;
     const regionHint = (body.regionLabel ?? "").replace(/\(.*\)/g, "").trim();
 
+    const hasTmap = Boolean(process.env.TMAP_APP_KEY?.trim());
     const hasNaverSearch = Boolean(
       process.env.NAVER_SEARCH_CLIENT_ID?.trim() &&
         process.env.NAVER_SEARCH_CLIENT_SECRET?.trim()
     );
     const hasKakao = Boolean(process.env.KAKAO_REST_API_KEY?.trim());
+    const hasKoreanSearchApi = hasTmap || hasNaverSearch || hasKakao;
 
     // A) 주변 헬스장 자동 탐색 모드
     if (mode === "nearby") {
@@ -355,7 +451,10 @@ export async function POST(req: Request) {
       }
 
       let candidates: PlaceCandidate[] = [];
-      if (hasKakao) {
+      if (hasTmap) {
+        candidates = await searchTmapPois("헬스장", near, true);
+      }
+      if (candidates.length === 0 && hasKakao) {
         candidates = await searchKakaoLocal("헬스장", near);
       }
       if (candidates.length === 0 && hasNaverSearch) {
@@ -367,12 +466,13 @@ export async function POST(req: Request) {
 
       return NextResponse.json({
         candidates,
-        provider: candidates[0]?.source ?? (hasKakao ? "kakao" : hasNaverSearch ? "naver" : "osm"),
-        hasKoreanSearchApi: hasNaverSearch || hasKakao,
-        hint:
-          !hasNaverSearch && !hasKakao
-            ? "현재 오픈 지도(OSM)로 검색 중입니다. 하단 API 설정에 네이버 지역 검색 키 또는 카카오 REST 키를 넣으면 네이버·카카오 지도에 등록된 동네 헬스장이 모두 검색됩니다."
-            : null,
+        provider:
+          candidates[0]?.source ??
+          (hasTmap ? "tmap" : hasKakao ? "kakao" : hasNaverSearch ? "naver" : "osm"),
+        hasKoreanSearchApi,
+        hint: !hasKoreanSearchApi
+          ? "현재 오픈 지도(OSM)로 검색 중입니다. 하단 API 설정에 TMAP / 네이버 지역 검색 / 카카오 REST 키를 넣으면 전국 동네 헬스장이 모두 검색됩니다."
+          : null,
       });
     }
 
@@ -387,17 +487,22 @@ export async function POST(req: Request) {
 
     let candidates: PlaceCandidate[] = [];
 
-    // 1순위: 네이버 지역 검색 API (네이버 지도 등록 상호명)
-    if (hasNaverSearch) {
+    // 1순위: TMAP POI 통합 검색 (한국 전국 동네 헬스장 상호명 + 반경 거리순)
+    if (hasTmap) {
+      candidates = await searchTmapPois(rawQuery, near, false);
+    }
+
+    // 2순위: 네이버 지역 검색 API (네이버 지도 등록 상호명)
+    if (candidates.length === 0 && hasNaverSearch) {
       candidates = await searchNaverLocal(rawQuery, near, regionHint);
     }
 
-    // 2순위: 카카오 로컬 키워드 검색 API (내 집 반경 거리순)
+    // 3순위: 카카오 로컬 키워드 검색 API (내 집 반경 거리순)
     if (candidates.length === 0 && hasKakao) {
       candidates = await searchKakaoLocal(rawQuery, near);
     }
 
-    // 3순위: OpenStreetMap Nominatim (다중 후보)
+    // 4순위: OpenStreetMap Nominatim (다중 후보)
     if (candidates.length === 0) {
       candidates = await searchOsmNominatim(rawQuery, near, regionHint);
     }
@@ -406,11 +511,10 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           candidates: [],
-          hasKoreanSearchApi: hasNaverSearch || hasKakao,
-          error:
-            hasNaverSearch || hasKakao
-              ? `"${rawQuery}" 검색 결과가 없습니다. 지점명이나 도로명 주소로 다시 검색하거나 지도를 직접 클릭해 지정해 보세요.`
-              : `"${rawQuery}" 상호명이 오픈 지도(OSM)에 등록되어 있지 않습니다. 지도를 직접 탭해 내 헬스장 위치를 찍거나, 하단 API 설정에서 네이버 지역 검색 / 카카오 로컬 키를 연결해 주세요.`,
+          hasKoreanSearchApi,
+          error: hasKoreanSearchApi
+            ? `"${rawQuery}" 검색 결과가 없습니다. 지점명이나 도로명 주소로 다시 검색하거나 지도를 직접 클릭해 지정해 보세요.`
+            : `"${rawQuery}" 상호명이 오픈 지도(OSM)에 등록되어 있지 않습니다. 지도를 직접 탭해 내 헬스장 위치를 찍거나, 하단 API 설정에서 TMAP / 네이버 지역 검색 / 카카오 로컬 키를 연결해 주세요.`,
         },
         { status: 404 }
       );
@@ -424,11 +528,10 @@ export async function POST(req: Request) {
       coord: top.coord,
       source: top.source,
       candidates,
-      hasKoreanSearchApi: hasNaverSearch || hasKakao,
-      hint:
-        !hasNaverSearch && !hasKakao
-          ? "오픈 지도(OSM) 검색 결과입니다. 동네 소규모 헬스장까지 찾으려면 하단 API 설정에 네이버 지역 검색 또는 카카오 로컬 키를 추가하거나 지도를 직접 탭해 주세요."
-          : null,
+      hasKoreanSearchApi,
+      hint: !hasKoreanSearchApi
+        ? "오픈 지도(OSM) 검색 결과입니다. 동네 소규모 헬스장까지 찾으려면 하단 API 설정에 TMAP / 네이버 지역 검색 / 카카오 로컬 키를 추가하거나 지도를 직접 탭해 주세요."
+        : null,
     });
   } catch (error) {
     console.error("[/api/resolve-place] error:", error);
