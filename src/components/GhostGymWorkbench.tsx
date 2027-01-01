@@ -831,18 +831,26 @@ export function GhostGymWorkbench({
         {stage === 1 && (
           <>
             {/* BEAT 1: 풀블리드 16:9 야간 서울 언덕길 3D 유령 시네마틱 히어로 */}
-            <section className="relative w-full overflow-hidden border-b border-white/[0.06] bg-[#0b0d11] min-h-[540px] sm:min-h-[600px] lg:min-h-[650px] flex items-center">
-              {/* FULL-BLEED BACKGROUND 3D LOOP VIDEO */}
-              <video
-                src="/videos/hero-night-hill.mp4"
-                poster="/images/hero-night-hill-poster.png"
-                autoPlay
-                loop
-                muted
-                playsInline
-                aria-label="야간 서울 언덕길을 걷다 24H 헬스장 앞에서 지쳐 되돌아가는 Lv.5 명예 기부천사 3D 유령 애니메이션"
-                className="absolute inset-0 w-full h-full object-cover object-[24%_center] md:object-center scale-[1.01]"
-              />
+            {/* 모바일(<md): 상단 16:9 유령 영상(가림 없음) + 하단 캡션/카피 분리 / 데스크톱(md+): 풀블리드 오버레이 유지 */}
+            <section className="relative w-full overflow-hidden border-b border-white/[0.06] bg-[#0b0d11] md:min-h-[600px] lg:min-h-[650px] md:flex md:items-center">
+              {/* VIDEO STAGE: 모바일은 상단 16:9 독립 영역, 데스크톱은 섹션 전체 풀블리드 배경 */}
+              <div className="relative w-full aspect-[16/9] md:aspect-auto md:absolute md:inset-0 md:h-full overflow-hidden bg-[#0b0d11]">
+                <video
+                  src="/videos/hero-night-hill.mp4"
+                  poster="/images/hero-night-hill-poster.png"
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  aria-label="야간 서울 언덕길을 걷다 24H 헬스장 앞에서 지쳐 되돌아가는 Lv.5 명예 기부천사 3D 유령 애니메이션"
+                  className="w-full h-full object-cover object-center md:scale-[1.01]"
+                />
+                {/* 모바일 영상 하단 경계만 본문 배경(#0b0d11)과 자연스럽게 연결 */}
+                <div
+                  aria-hidden="true"
+                  className="md:hidden pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#0b0d11] to-transparent"
+                />
+              </div>
 
               {/* 데스크톱: 좌측 3D 씬은 선명하게 살리고 우측 카피 영역만 자연스럽게 어둡히는 그라데이션 */}
               <div
@@ -853,30 +861,21 @@ export function GhostGymWorkbench({
                     "linear-gradient(90deg, rgba(11,13,17,0.06) 0%, rgba(11,13,17,0.10) 40%, rgba(11,13,17,0.72) 60%, rgba(11,13,17,0.93) 100%)",
                 }}
               />
-              {/* 모바일: 상단 씬을 보여주고 하단 텍스트 가독성을 확보하는 수직 그라데이션 */}
+              {/* 데스크톱 상·하단 경계 페이드 */}
               <div
                 aria-hidden="true"
-                className="md:hidden pointer-events-none absolute inset-0"
-                style={{
-                  background:
-                    "linear-gradient(180deg, rgba(11,13,17,0.12) 0%, rgba(11,13,17,0.42) 45%, rgba(11,13,17,0.90) 78%, rgba(11,13,17,0.98) 100%)",
-                }}
-              />
-              {/* 상·하단 경계선 없이 #0b0d11 본문으로 녹아드는 페이드 */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-[#0b0d11]/75 to-transparent"
+                className="hidden md:block pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-[#0b0d11]/75 to-transparent"
               />
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#0b0d11] via-[#0b0d11]/60 to-transparent"
+                className="hidden md:block pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#0b0d11] via-[#0b0d11]/60 to-transparent"
               />
 
-              {/* FOREGROUND HERO COPY (우측 배치 · 좌측은 3D 유령 언덕길 풀뷰 개방) */}
-              <div className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-8 py-14 sm:py-20">
-                <div className="grid grid-cols-1 md:grid-cols-12 items-end md:items-center gap-6">
-                  {/* 모바일에서 유령 산책 장면이 가려지지 않도록 상단 여백 확보, 데스크톱에서는 좌측 6컬럼 개방 */}
-                  <div className="h-44 sm:h-52 md:h-auto md:col-span-6" aria-hidden="true" />
+              {/* FOREGROUND HERO COPY: 모바일은 영상 아래에 독립 배치, 데스크톱은 우측 6컬럼 오버레이 */}
+              <div className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-8 pt-6 pb-12 md:py-20">
+                <div className="grid grid-cols-1 md:grid-cols-12 items-center gap-6">
+                  {/* 데스크톱에서만 좌측 6컬럼(3D 유령 씬) 개방 */}
+                  <div className="hidden md:block md:col-span-6" aria-hidden="true" />
 
                   {/* RIGHT: 공감 훅 뱃지 + 헤드라인 + 직관적 서비스 설명 + 3단계 흐름 + CTA 버튼 */}
                   <div className="md:col-span-6 md:pl-8 flex flex-col items-center md:items-start text-center md:text-left">
