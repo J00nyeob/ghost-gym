@@ -760,31 +760,41 @@ export function GhostGymWorkbench({
                   {/* 모바일에서 유령 산책 장면이 가려지지 않도록 상단 여백 확보, 데스크톱에서는 좌측 6컬럼 개방 */}
                   <div className="h-44 sm:h-52 md:h-auto md:col-span-6" aria-hidden="true" />
 
-                  {/* RIGHT: 뱃지 + 헤드라인 + 서브카피 + CTA 버튼 */}
+                  {/* RIGHT: 공감 훅 뱃지 + 헤드라인 + 직관적 서비스 설명 + 3단계 흐름 + CTA 버튼 */}
                   <div className="md:col-span-6 md:pl-8 flex flex-col items-center md:items-start text-center md:text-left">
-                    <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0b0d11]/65 backdrop-blur-md border border-white/[0.12] text-[11px] font-medium text-[#c5cdd9] mb-5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#2ee59d]" />
-                      <span>GenRank 전국 69개 권역 실측 AI 추천 검산</span>
+                    <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0b0d11]/70 backdrop-blur-md border border-white/[0.12] text-[11px] font-medium text-[#d5dce6] mb-5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#ff5a36]" />
+                      <span>기구가 별로라서 헬스장 안 가는 사람은 없습니다</span>
                     </div>
 
-                    <h1 className="text-3xl sm:text-[44px] lg:text-[52px] font-bold tracking-[-0.035em] leading-[1.14] drop-shadow-[0_4px_24px_rgba(0,0,0,0.65)]">
-                      AI가 1위로 뽑은 헬스장,
+                    <h1 className="text-[28px] sm:text-[38px] lg:text-[42px] font-bold tracking-[-0.035em] leading-[1.18] drop-shadow-[0_4px_24px_rgba(0,0,0,0.65)]">
+                      헬스장, 3주 만에 안 가는 이유
                       <br />
                       <span className="text-[#ff5a36]">
-                        등록하면 3주 뒤 유령회원.
+                        결국 집에서 가는 길입니다.
                       </span>
                     </h1>
 
-                    <p className="mt-4 text-sm sm:text-base text-[#c5cdd9] max-w-lg leading-relaxed drop-shadow-[0_2px_12px_rgba(0,0,0,0.7)]">
-                      AI는 기구와 24시만 봅니다. 당신 집 앞 오르막길은 모릅니다.
+                    <p className="mt-4 text-sm sm:text-[15px] text-[#cfd7e3] max-w-lg leading-relaxed drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)]">
+                      내 집에서 헬스장까지 실제 도보 거리와 오르막 경사를 계산해,
+                      <br className="hidden sm:inline" />
+                      등록하기 전에 <strong className="text-[#f5f7fa] font-semibold">유령회원 확률과 날릴 회비(기부금)</strong>를 미리 알려드립니다.
                     </p>
+
+                    <div className="mt-5 flex flex-wrap items-center justify-center md:justify-start gap-x-2 gap-y-1 text-[11px] sm:text-xs text-[#9aa5b6]">
+                      <span className="text-[#e6ebf2] font-medium">① 내 집 입력</span>
+                      <span className="text-white/25">→</span>
+                      <span className="text-[#e6ebf2] font-medium">② 헬스장 선택</span>
+                      <span className="text-white/25">→</span>
+                      <span className="text-[#2ee59d] font-semibold">③ 실제 언덕 · 예상 기부금 확인</span>
+                    </div>
 
                     <button
                       type="button"
                       onClick={scrollToStart}
-                      className="mt-8 px-7 py-4 rounded-full bg-[#f5f7fa] text-[#0b0d11] font-bold text-sm inline-flex items-center gap-2 hover:bg-white transition-all shadow-[0_14px_40px_rgba(0,0,0,0.45)] cursor-pointer"
+                      className="mt-7 px-7 py-4 rounded-full bg-[#f5f7fa] text-[#0b0d11] font-bold text-sm inline-flex items-center gap-2 hover:bg-white transition-all shadow-[0_14px_40px_rgba(0,0,0,0.45)] cursor-pointer"
                     >
-                      내 예상 기부금 확인하기
+                      내 헬스장 유령 확률 계산하기
                       <ArrowDown className="w-4 h-4" />
                     </button>
                   </div>
@@ -792,46 +802,116 @@ export function GhostGymWorkbench({
               </div>
             </section>
 
-            {/* BEAT 2: 스크롤 1번 — 5초 팩트 훅 + 5단계 유령 진화 프리뷰 */}
+            {/* BEAT 2: 스크롤 1번 — 왜 안 가게 될까? 3단계 스토리 훅 + 5단계 유령 진화 프리뷰 */}
             <section className="border-b border-white/[0.05] bg-[#0e1117]/60">
-              <div className="max-w-5xl mx-auto px-4 sm:px-6 py-16 sm:py-20 space-y-12">
-                {/* 5초 팩트 대비 */}
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-                  <div className="md:col-span-5 space-y-2.5">
-                    <div className="text-xs font-medium text-[#ff5a36]">
-                      실제 AI 추천 답변 팩트체크
+              <div className="max-w-5xl mx-auto px-4 sm:px-6 py-16 sm:py-20 space-y-14">
+                {/* 3단계 공감 → AI 팩트 반전 → 해결 스토리 */}
+                <div className="space-y-6">
+                  <div className="max-w-2xl space-y-2">
+                    <div className="text-xs font-semibold text-[#ff5a36]">
+                      우리가 매번 헬스장에 회비를 기부하는 이유
                     </div>
                     <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.025em] leading-snug">
-                      AI는 왜 우리 집 언덕을
-                      <br />한 번도 말하지 않을까?
+                      별점·기구·AI 1위만 보고 등록했다가,
+                      <br />
+                      집 앞 언덕길에서 무너집니다.
                     </h2>
-                    <p className="text-xs sm:text-sm text-[#9aa3b2] leading-relaxed">
-                      GenRank에 수집된 AI {dataset.audit.modelCount}개 모델의 실제
-                      추천 답변을 분석해 봤습니다.
-                    </p>
                   </div>
 
-                  <div className="md:col-span-7 grid grid-cols-2 gap-3.5">
-                    <div className="bg-[#13161d] border border-white/[0.07] rounded-3xl p-6">
-                      <div className="text-xs text-[#9aa3b2]">
-                        시설 · 24시 · 가격 언급
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {/* 카드 1: 현실 공감 */}
+                    <div className="bg-[#13161d] border border-white/[0.07] rounded-3xl p-6 flex flex-col justify-between space-y-4">
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="text-[11px] font-bold tracking-wider text-[#9aa3b2]">
+                            01 · 진짜 포기 원인
+                          </div>
+                          <img
+                            src="/images/hook-hill.jpg"
+                            alt="오르막길에서 멈춘 유령 아이콘"
+                            className="w-16 h-16 rounded-2xl object-cover ring-1 ring-white/[0.06]"
+                          />
+                        </div>
+                        <h3 className="text-base sm:text-lg font-bold text-[#f5f7fa] leading-snug">
+                          퇴근길 5분 차이,
+                          <br />
+                          숨 차는 오르막 한 번
+                        </h3>
+                        <p className="text-xs sm:text-[13px] text-[#9aa3b2] leading-relaxed">
+                          기구가 아무리 좋아도 비 오는 날, 지친 퇴근길에 급경사 언덕이
+                          버티고 있으면 발걸음이 집으로 꺾입니다.
+                        </p>
                       </div>
-                      <div className="mt-2 text-4xl sm:text-5xl font-bold tabular-nums tracking-tight text-[#f5f7fa]">
-                        {dataset.audit.facilityKeywordHits}
-                        <span className="text-base font-medium text-[#646e80] ml-1">
-                          회
-                        </span>
+                      <div className="pt-3 border-t border-white/[0.06] text-xs font-semibold text-[#c5cdd9]">
+                        결국 3주 만에 출석 0회 → 회비 기부
                       </div>
                     </div>
-                    <div className="bg-[#13161d] border border-[#ff5a36]/25 rounded-3xl p-6">
-                      <div className="text-xs text-[#ff9b85]">
-                        언덕 · 경사 · 우회 언급
+
+                    {/* 카드 2: AI 추천의 맹점 (GenRank 실측 데이터) */}
+                    <div className="bg-[#13161d] border border-[#ff5a36]/25 rounded-3xl p-6 flex flex-col justify-between space-y-4">
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="text-[11px] font-bold tracking-wider text-[#ff8b73]">
+                            02 · AI 추천의 맹점
+                          </div>
+                          <img
+                            src="/images/hook-ai-blind.jpg"
+                            alt="언덕을 보지 못하는 AI 별점 아이콘"
+                            className="w-16 h-16 rounded-2xl object-cover ring-1 ring-white/[0.06]"
+                          />
+                        </div>
+                        <h3 className="text-base sm:text-lg font-bold text-[#f5f7fa] leading-snug">
+                          AI도 우리 집 언덕은
+                          <br />단 한 번도 말하지 않습니다
+                        </h3>
+                        <p className="text-xs sm:text-[13px] text-[#9aa3b2] leading-relaxed">
+                          GenRank에 수집된 AI {dataset.audit.modelCount}개 모델의 실제
+                          추천 답변을 분석해 봤습니다.
+                        </p>
                       </div>
-                      <div className="mt-2 text-4xl sm:text-5xl font-bold tabular-nums tracking-tight text-[#ff5a36]">
-                        {dataset.audit.terrainKeywordHits}
-                        <span className="text-base font-medium text-[#ff8b73] ml-1">
-                          회
-                        </span>
+                      <div className="pt-3 border-t border-white/[0.06] grid grid-cols-2 gap-2">
+                        <div>
+                          <div className="text-[11px] text-[#9aa3b2]">시설·24시 언급</div>
+                          <div className="text-2xl font-bold tabular-nums text-[#f5f7fa]">
+                            {dataset.audit.facilityKeywordHits}
+                            <span className="text-xs font-medium text-[#646e80] ml-0.5">회</span>
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-[#ff9b85]">언덕·경사 언급</div>
+                          <div className="text-2xl font-bold tabular-nums text-[#ff5a36]">
+                            {dataset.audit.terrainKeywordHits}
+                            <span className="text-xs font-medium text-[#ff8b73] ml-0.5">회</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 카드 3: 이 서비스가 하는 일 */}
+                    <div className="bg-[#13161d] border border-[#2ee59d]/20 rounded-3xl p-6 flex flex-col justify-between space-y-4">
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="text-[11px] font-bold tracking-wider text-[#2ee59d]">
+                            03 · 결제 전 30초 검산
+                          </div>
+                          <img
+                            src="/images/hook-receipt.jpg"
+                            alt="고도 그래프와 기부금 영수증 아이콘"
+                            className="w-16 h-16 rounded-2xl object-cover ring-1 ring-white/[0.06]"
+                          />
+                        </div>
+                        <h3 className="text-base sm:text-lg font-bold text-[#f5f7fa] leading-snug">
+                          내 동선 기준 생존율과
+                          <br />
+                          예상 기부금을 미리 계산
+                        </h3>
+                        <p className="text-xs sm:text-[13px] text-[#9aa3b2] leading-relaxed">
+                          내 집과 헬스장 사이의 실제 보행 경로·지형 고도(DEM)를 재서
+                          등록해도 끝까지 다닐 수 있을지 영수증으로 뽑아드립니다.
+                        </p>
+                      </div>
+                      <div className="pt-3 border-t border-white/[0.06] text-xs font-semibold text-[#2ee59d]">
+                        전국 69개 권역 AI 추천 + 내 헬스장 직접 검색
                       </div>
                     </div>
                   </div>
