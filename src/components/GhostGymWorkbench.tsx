@@ -712,19 +712,33 @@ export function GhostGymWorkbench({
         {/* ==================== LANDING HOOK (Stage 1일 때만 노출) ==================== */}
         {stage === 1 && (
           <>
-            {/* BEAT 1: 좌측 Lv.5 명예 기부천사 유령 · 우측 카피 & CTA 2컬럼 스플릿 히어로 */}
+            {/* BEAT 1: 좌측 야간 서울 언덕길 3D 유령 루프 · 우측 카피 & CTA 2컬럼 스플릿 히어로 */}
             <section className="relative overflow-hidden border-b border-white/[0.05]">
-              <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-14 pb-20 sm:pt-20 sm:pb-24">
+              <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-12 pb-18 sm:pt-16 sm:pb-22">
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-8 md:gap-10 items-center">
-                  {/* LEFT: 블렌더 3D 투명 Lv.5 명예 기부천사 */}
+                  {/* LEFT: 블렌더 3D 야간 서울 언덕길 유령 산책 루프 */}
                   <div className="md:col-span-5 flex items-center justify-center">
-                    <div className="relative w-52 h-52 sm:w-64 sm:h-64 md:w-72 md:h-72 flex items-center justify-center">
-                      <div className="absolute inset-4 rounded-full bg-[#ff7a5c]/24 blur-3xl" />
-                      <img
-                        src="/images/ghost-lv5.png"
-                        alt="Lv.5 명예 기부천사 3D 유령"
-                        className="relative w-full h-full object-contain animate-gentle-float drop-shadow-[0_28px_42px_rgba(0,0,0,0.7)]"
-                      />
+                    <div className="relative w-full max-w-[320px] sm:max-w-[360px] md:max-w-[380px] aspect-square flex items-center justify-center">
+                      <div className="absolute -inset-3 rounded-full bg-[#ff7a5c]/16 blur-3xl pointer-events-none" />
+                      <div className="relative w-full h-full overflow-hidden rounded-[28px] bg-[#0b0d11]">
+                        <video
+                          src="/videos/hero-night-hill.mp4"
+                          poster="/images/hero-night-hill-poster.png"
+                          autoPlay
+                          loop
+                          muted
+                          playsInline
+                          aria-label="야간 서울 언덕길을 걷다 24H 헬스장 앞에서 지쳐 되돌아가는 Lv.5 명예 기부천사 3D 유령 애니메이션"
+                          className="w-full h-full object-cover"
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 rounded-[28px]"
+                          style={{
+                            boxShadow: "inset 0 0 42px 22px #0b0d11",
+                          }}
+                        />
+                      </div>
                     </div>
                   </div>
 
