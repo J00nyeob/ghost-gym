@@ -20,10 +20,12 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
   const [open, setOpen] = useState(false);
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [hasNaverKey, setHasNaverKey] = useState(false);
+  const [hasNaverSecret, setHasNaverSecret] = useState(false);
   const [hasGeminiKey, setHasGeminiKey] = useState(false);
   const [masked, setMasked] = useState<string | null>(null);
   const [apiKey, setApiKey] = useState("");
   const [naverId, setNaverId] = useState("");
+  const [naverSecret, setNaverSecret] = useState("");
   const [geminiKey, setGeminiKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -37,6 +39,7 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
         if (!active || !data) return;
         setHasKey(Boolean(data.hasKey));
         setHasNaverKey(Boolean(data.hasNaverMapKey));
+        setHasNaverSecret(Boolean(data.hasNaverDirectionsSecret));
         setHasGeminiKey(Boolean(data.hasGeminiKey));
         setMasked(data.masked ?? null);
         if (!data.hasKey) setOpen(true);
@@ -49,7 +52,7 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!apiKey.trim() && !naverId.trim() && !geminiKey.trim()) return;
+    if (!apiKey.trim() && !naverId.trim() && !naverSecret.trim() && !geminiKey.trim()) return;
     setSaving(true);
     setFeedback(null);
     try {
@@ -59,6 +62,7 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
         body: JSON.stringify({
           apiKey: apiKey.trim() || undefined,
           naverMapClientId: naverId.trim() || undefined,
+          naverMapClientSecret: naverSecret.trim() || undefined,
           geminiApiKey: geminiKey.trim() || undefined,
         }),
       });
@@ -75,6 +79,10 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
       if (naverId.trim()) {
         setHasNaverKey(true);
         setNaverId("");
+      }
+      if (naverSecret.trim()) {
+        setHasNaverSecret(true);
+        setNaverSecret("");
       }
       if (geminiKey.trim()) {
         setHasGeminiKey(true);
@@ -185,6 +193,25 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
               <div>
                 <label className="flex items-center justify-between text-xs font-medium mb-1.5">
                   <span className="inline-flex items-center gap-1.5">
+                    <Map className="w-3.5 h-3.5 text-[#9aa3b2]" />
+                    네이버 길찾기 Secret (선택 · Directions 5)
+                  </span>
+                  {hasNaverSecret && (
+                    <span className="text-[11px] text-[#2ee59d]">설정됨</span>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  value={naverSecret}
+                  onChange={(e) => setNaverSecret(e.target.value)}
+                  placeholder="NCP Client Secret (미입력 시 OSRM 도보 경로 자동 사용)"
+                  className="w-full px-3.5 py-2.5 text-xs bg-[#0b0d11] border border-white/[0.09] rounded-xl text-white placeholder:text-[#5b6475] focus:outline-none focus:border-white/30"
+                />
+              </div>
+
+              <div>
+                <label className="flex items-center justify-between text-xs font-medium mb-1.5">
+                  <span className="inline-flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-[#9aa3b2]" />
                     Gemini API Key (선택 · 자연어 위치 해석 강화)
                   </span>
@@ -224,7 +251,7 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
                 </button>
                 <button
                   type="submit"
-                  disabled={saving || (!apiKey.trim() && !naverId.trim() && !geminiKey.trim())}
+                  disabled={saving || (!apiKey.trim() && !naverId.trim() && !naverSecret.trim() && !geminiKey.trim())}
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#f5f7fa] text-[#0b0d11] rounded-full hover:bg-white disabled:opacity-35 cursor-pointer"
                 >
                   {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}

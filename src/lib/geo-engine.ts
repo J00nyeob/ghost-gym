@@ -61,7 +61,7 @@ export async function computeWalkRouteMetrics(
   let routeCoords: [number, number][] = interpolateLine(origin, target, 10);
   let distanceM = Math.round(haversineM(origin, target) * 1.24);
   let durationMin = Math.max(1, Math.round((distanceM / 76) * 10) / 10);
-  let routeSource: "osrm" | "estimated" = "estimated";
+  let routeSource: "osrm" | "naver" | "estimated" = "estimated";
 
   // 1. OSRM 보행자 도보 경로 조회 (타임아웃 2.8초)
   try {
@@ -90,7 +90,40 @@ export async function computeWalkRouteMetrics(
       }
     }
   } catch {
-    // fallback already initialized
+    // fallback below
+  }
+
+  // 1-b. 네이버 클라우드 Directions 5 API 보조 (OSRM 실패 & 키 설정 시)
+  const naverId = process.env.NEXT_PUBLIC_NAVER_MAP_CLIENT_ID?.trim();
+  const naverSecret = process.env.NAVER_MAP_CLIENT_SECRET?.trim();
+  if (routeSource !== "osrm" && naverId && naverSecret) {
+    try {
+      const naverUrl = `https://maps.apigw.ntruss.com/map-direction/v1/driving?start=${origin.lng},${origin.lat}&goal=${target.lng},${target.lat}&option=trafast`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2500);
+      const res = await fetch(naverUrl, {
+        headers: {
+          "X-NCP-APIGW-API-KEY-ID": naverId,
+          "X-NCP-APIGW-API-KEY": naverSecret,
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const json = await res.json();
+        const best = json?.route?.trafast?.[0];
+        if (best?.path?.length >= 2) {
+          routeCoords = best.path.map(
+            ([lng, lat]: [number, number]) => [lat, lng] as [number, number]
+          );
+          distanceM = Math.max(30, Math.round(best.summary?.distance ?? distanceM));
+          durationMin = Math.max(1, Math.round((distanceM / 76) * 10) / 10);
+          routeSource = "naver";
+        }
+      }
+    } catch {
+      // fallback already initialized
+    }
   }
 
   // 2. Open-Meteo 실제 지형 고도(DEM) 샘플링 (타임아웃 2.8초)

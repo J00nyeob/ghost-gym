@@ -5,6 +5,12 @@ import { computeWalkRouteMetrics } from "@/lib/geo-engine";
 import { calculateGhostSimulation } from "@/lib/ghost-calculator";
 import { FitnessCategoryKey, LatLng, SimulationInput } from "@/lib/types";
 
+interface CustomGymInput {
+  name: string;
+  coord: LatLng;
+  address?: string;
+}
+
 interface SimulateBody {
   regionKey: string;
   categoryKey?: FitnessCategoryKey;
@@ -17,6 +23,7 @@ interface SimulateBody {
   weeklyGoal?: number;
   prefersEvening?: boolean;
   rainSensitive?: boolean;
+  customGym?: CustomGymInput;
 }
 
 export async function POST(req: Request) {
@@ -55,8 +62,34 @@ export async function POST(req: Request) {
       rainSensitive: Boolean(body.rainSensitive ?? true),
     };
 
+    const gymsToSimulate = [...dataset.gyms];
+    if (body.customGym?.name && body.customGym?.coord?.lat && body.customGym?.coord?.lng) {
+      gymsToSimulate.unshift({
+        id: "custom-user-gym",
+        name: body.customGym.name,
+        rank: 0,
+        previousRank: null,
+        score: 0,
+        regionKey: dataset.regionKey,
+        regionLabel: dataset.regionLabel,
+        categoryKey,
+        questionSlug: dataset.questionSlug,
+        questionText: dataset.questionText,
+        genrankUrl: dataset.genrankRegionUrl,
+        week: dataset.week,
+        address: body.customGym.address || "사용자가 직접 지정한 위치",
+        coord: body.customGym.coord,
+        coordSource: "osm",
+        aiReason: "내가 직접 선택한 헬스장입니다. GenRank AI 추천 지점들과 동일한 도보·언덕 기준으로 비교 검산합니다.",
+        citations: [],
+        coMentioned: [],
+        isFranchise: false,
+        monthlyFeeEstimate: input.monthlyFee,
+      });
+    }
+
     const results = await Promise.all(
-      dataset.gyms.map(async (gym) => {
+      gymsToSimulate.map(async (gym) => {
         const route = await computeWalkRouteMetrics(
           input.origin,
           gym.coord,
