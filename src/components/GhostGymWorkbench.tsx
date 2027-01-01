@@ -712,44 +712,62 @@ export function GhostGymWorkbench({
         {/* ==================== LANDING HOOK (Stage 1일 때만 노출) ==================== */}
         {stage === 1 && (
           <>
-            {/* BEAT 1: 좌측 야간 서울 언덕길 3D 유령 루프 · 우측 카피 & CTA 2컬럼 스플릿 히어로 */}
-            <section className="relative overflow-hidden border-b border-white/[0.05]">
-              <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-12 pb-18 sm:pt-16 sm:pb-22">
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-8 md:gap-10 items-center">
-                  {/* LEFT: 블렌더 3D 야간 서울 언덕길 유령 산책 루프 */}
-                  <div className="md:col-span-5 flex items-center justify-center">
-                    <div className="relative w-full max-w-[320px] sm:max-w-[360px] md:max-w-[380px] aspect-square flex items-center justify-center">
-                      <div className="absolute -inset-3 rounded-full bg-[#ff7a5c]/16 blur-3xl pointer-events-none" />
-                      <div className="relative w-full h-full overflow-hidden rounded-[28px] bg-[#0b0d11]">
-                        <video
-                          src="/videos/hero-night-hill.mp4"
-                          poster="/images/hero-night-hill-poster.png"
-                          autoPlay
-                          loop
-                          muted
-                          playsInline
-                          aria-label="야간 서울 언덕길을 걷다 24H 헬스장 앞에서 지쳐 되돌아가는 Lv.5 명예 기부천사 3D 유령 애니메이션"
-                          className="w-full h-full object-cover"
-                        />
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 rounded-[28px]"
-                          style={{
-                            boxShadow: "inset 0 0 42px 22px #0b0d11",
-                          }}
-                        />
-                      </div>
-                    </div>
-                  </div>
+            {/* BEAT 1: 풀블리드 16:9 야간 서울 언덕길 3D 유령 시네마틱 히어로 */}
+            <section className="relative w-full overflow-hidden border-b border-white/[0.06] bg-[#0b0d11] min-h-[540px] sm:min-h-[600px] lg:min-h-[650px] flex items-center">
+              {/* FULL-BLEED BACKGROUND 3D LOOP VIDEO */}
+              <video
+                src="/videos/hero-night-hill.mp4"
+                poster="/images/hero-night-hill-poster.png"
+                autoPlay
+                loop
+                muted
+                playsInline
+                aria-label="야간 서울 언덕길을 걷다 24H 헬스장 앞에서 지쳐 되돌아가는 Lv.5 명예 기부천사 3D 유령 애니메이션"
+                className="absolute inset-0 w-full h-full object-cover object-[24%_center] md:object-center scale-[1.01]"
+              />
+
+              {/* 데스크톱: 좌측 3D 씬은 선명하게 살리고 우측 카피 영역만 자연스럽게 어둡히는 그라데이션 */}
+              <div
+                aria-hidden="true"
+                className="hidden md:block pointer-events-none absolute inset-0"
+                style={{
+                  background:
+                    "linear-gradient(90deg, rgba(11,13,17,0.06) 0%, rgba(11,13,17,0.10) 40%, rgba(11,13,17,0.72) 60%, rgba(11,13,17,0.93) 100%)",
+                }}
+              />
+              {/* 모바일: 상단 씬을 보여주고 하단 텍스트 가독성을 확보하는 수직 그라데이션 */}
+              <div
+                aria-hidden="true"
+                className="md:hidden pointer-events-none absolute inset-0"
+                style={{
+                  background:
+                    "linear-gradient(180deg, rgba(11,13,17,0.12) 0%, rgba(11,13,17,0.42) 45%, rgba(11,13,17,0.90) 78%, rgba(11,13,17,0.98) 100%)",
+                }}
+              />
+              {/* 상·하단 경계선 없이 #0b0d11 본문으로 녹아드는 페이드 */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-[#0b0d11]/75 to-transparent"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#0b0d11] via-[#0b0d11]/60 to-transparent"
+              />
+
+              {/* FOREGROUND HERO COPY (우측 배치 · 좌측은 3D 유령 언덕길 풀뷰 개방) */}
+              <div className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-8 py-14 sm:py-20">
+                <div className="grid grid-cols-1 md:grid-cols-12 items-end md:items-center gap-6">
+                  {/* 모바일에서 유령 산책 장면이 가려지지 않도록 상단 여백 확보, 데스크톱에서는 좌측 6컬럼 개방 */}
+                  <div className="h-44 sm:h-52 md:h-auto md:col-span-6" aria-hidden="true" />
 
                   {/* RIGHT: 뱃지 + 헤드라인 + 서브카피 + CTA 버튼 */}
-                  <div className="md:col-span-7 flex flex-col items-center md:items-start text-center md:text-left">
-                    <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] text-[11px] font-medium text-[#9aa3b2] mb-5">
+                  <div className="md:col-span-6 md:pl-8 flex flex-col items-center md:items-start text-center md:text-left">
+                    <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0b0d11]/65 backdrop-blur-md border border-white/[0.12] text-[11px] font-medium text-[#c5cdd9] mb-5">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#2ee59d]" />
                       <span>GenRank 전국 69개 권역 실측 AI 추천 검산</span>
                     </div>
 
-                    <h1 className="text-3xl sm:text-[46px] lg:text-[50px] font-bold tracking-[-0.035em] leading-[1.16]">
+                    <h1 className="text-3xl sm:text-[44px] lg:text-[52px] font-bold tracking-[-0.035em] leading-[1.14] drop-shadow-[0_4px_24px_rgba(0,0,0,0.65)]">
                       AI가 1위로 뽑은 헬스장,
                       <br />
                       <span className="text-[#ff5a36]">
@@ -757,14 +775,14 @@ export function GhostGymWorkbench({
                       </span>
                     </h1>
 
-                    <p className="mt-4 text-sm sm:text-base text-[#9aa3b2] max-w-lg leading-relaxed">
+                    <p className="mt-4 text-sm sm:text-base text-[#c5cdd9] max-w-lg leading-relaxed drop-shadow-[0_2px_12px_rgba(0,0,0,0.7)]">
                       AI는 기구와 24시만 봅니다. 당신 집 앞 오르막길은 모릅니다.
                     </p>
 
                     <button
                       type="button"
                       onClick={scrollToStart}
-                      className="mt-8 px-7 py-4 rounded-full bg-[#f5f7fa] text-[#0b0d11] font-bold text-sm inline-flex items-center gap-2 hover:bg-white transition-all shadow-[0_12px_40px_rgba(245,247,250,0.16)] cursor-pointer"
+                      className="mt-8 px-7 py-4 rounded-full bg-[#f5f7fa] text-[#0b0d11] font-bold text-sm inline-flex items-center gap-2 hover:bg-white transition-all shadow-[0_14px_40px_rgba(0,0,0,0.45)] cursor-pointer"
                     >
                       내 예상 기부금 확인하기
                       <ArrowDown className="w-4 h-4" />
