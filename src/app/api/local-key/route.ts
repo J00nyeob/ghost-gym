@@ -47,12 +47,14 @@ export async function GET() {
   }
   const raw = process.env.GENRANK_API_KEY?.trim() ?? "";
   const naverRaw = process.env.NEXT_PUBLIC_NAVER_MAP_CLIENT_ID?.trim() ?? "";
+  const naverSecretRaw = process.env.NAVER_MAP_CLIENT_SECRET?.trim() ?? "";
   const geminiRaw = process.env.GEMINI_API_KEY?.trim() ?? "";
 
   return NextResponse.json({
     hasKey: Boolean(raw),
     masked: raw ? `${raw.slice(0, 7)}...${raw.slice(-4)}` : null,
     hasNaverMapKey: Boolean(naverRaw),
+    hasNaverDirectionsSecret: Boolean(naverSecretRaw),
     naverMapClientId: naverRaw || null,
     hasGeminiKey: Boolean(geminiRaw),
   });
@@ -67,6 +69,7 @@ export async function POST(req: Request) {
     const body = (await req.json()) as {
       apiKey?: string;
       naverMapClientId?: string;
+      naverMapClientSecret?: string;
       geminiApiKey?: string;
     };
 
@@ -108,6 +111,13 @@ export async function POST(req: Request) {
       updates.NEXT_PUBLIC_NAVER_MAP_CLIENT_ID = naverMapClientId;
       process.env.NEXT_PUBLIC_NAVER_MAP_CLIENT_ID = naverMapClientId;
       messages.push("네이버 지도 Client ID 저장됨");
+    }
+
+    const naverMapClientSecret = body.naverMapClientSecret?.trim();
+    if (naverMapClientSecret) {
+      updates.NAVER_MAP_CLIENT_SECRET = naverMapClientSecret;
+      process.env.NAVER_MAP_CLIENT_SECRET = naverMapClientSecret;
+      messages.push("네이버 길찾기 Secret 저장됨");
     }
 
     const geminiApiKey = body.geminiApiKey?.trim();

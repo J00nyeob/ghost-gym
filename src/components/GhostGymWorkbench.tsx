@@ -13,13 +13,17 @@ import {
   ChevronDown,
   Compass,
   Copy,
+  Dumbbell,
   ExternalLink,
+  Home,
   Loader2,
   Lock,
   MapPin,
+  Navigation,
   Search,
   SlidersHorizontal,
   Sparkles,
+  X,
 } from "lucide-react";
 import { CAMPUS_PRESETS } from "@/data/campuses";
 import { GhostCharacterStage } from "@/components/GhostCharacterStage";
@@ -45,6 +49,12 @@ const GymRouteMap = dynamic(() => import("@/components/GymRouteMap"), {
   ),
 });
 
+interface CustomGymState {
+  name: string;
+  coord: LatLng;
+  address?: string;
+}
+
 interface Props {
   initialCampus: CampusPreset;
   initialDataset: GenRankRegionDataset;
@@ -66,15 +76,35 @@ const FEATURED_SLUGS = [
   "gangnam-yeoksam",
 ];
 
+function buildNaverWalkUrl(
+  origin: LatLng,
+  originLabel: string,
+  dest: LatLng,
+  destLabel: string
+): string {
+  const params = new URLSearchParams({
+    slng: String(origin.lng),
+    slat: String(origin.lat),
+    stext: originLabel,
+    elng: String(dest.lng),
+    elat: String(dest.lat),
+    etext: destLabel,
+    menu: "route",
+    pathType: "3", // 네이버 지도 도보 길찾기
+  });
+  return `https://map.naver.com/index.nhn?${params.toString()}`;
+}
+
 export function GhostGymWorkbench({
   initialCampus,
   initialDataset,
   initialResults,
 }: Props) {
-  // 게이트 흐름: 1(출발지 입력) -> 2(유령 언덕 체험) -> 3(영수증 공개)
-  // 미리 다음 단계를 클릭해 스포일러할 수 없도록 maxUnlockedStage로 엄격히 제어
-  const [stage, setStage] = useState<1 | 2 | 3>(1);
-  const [locationConfirmed, setLocationConfirmed] = useState<boolean>(false);
+  // 4단계 직관 게이트 흐름:
+  // 1(내 집 설정) -> 2(내 헬스장 설정) -> 3(유령 언덕 체험) -> 4(기부금 영수증 & AI 맹점)
+  // 다음 단계는 미리 눌러 스포일러할 수 없도록 엄격히 잠금 제어
+  const [stage, setStage] = useState<1 | 2 | 3 | 4>(1);
+  const [homeConfirmed, setHomeConfirmed] = useState<boolean>(false);
   const [walkCompleted, setWalkCompleted] = useState<boolean>(false);
   const [walkProgress, setWalkProgress] = useState<number>(0);
 
@@ -100,12 +130,18 @@ export function GhostGymWorkbench({
     initialResults[0]?.gym.id ?? ""
   );
 
-  // 검색창 & 조건 접이식 패널
+  // Step 1 내 집 검색
   const [searchInput, setSearchInput] = useState<string>("");
   const [resolvingLocation, setResolvingLocation] = useState<boolean>(false);
+
+  // Step 2 내 헬스장 직접 검색 / 지도 지정
+  const [customGym, setCustomGym] = useState<CustomGymState | null>(null);
+  const [gymSearchInput, setGymSearchInput] = useState<string>("");
+  const [resolvingGym, setResolvingGym] = useState<boolean>(false);
+  const [gymSearchNote, setGymSearchNote] = useState<string | null>(null);
   const [showAdvancedOptions, setShowAdvancedOptions] = useState<boolean>(false);
 
-  // 기본 조건 (첫 화면에 노출하지 않고 필요 시에만 변경)
+  // 기본 조건 (첫 화면에 노출하지 않고 Step 2에서 필요 시에만 변경)
   const [monthlyFee, setMonthlyFee] = useState<number>(65000);
   const [months, setMonths] = useState<number>(6);
   const [weeklyGoal] = useState<number>(4);
@@ -150,6 +186,8 @@ export function GhostGymWorkbench({
       nextMonths?: number;
       nextEvening?: boolean;
       nextRain?: boolean;
+      nextCustomGym?: CustomGymState | null;
+      preferGymId?: string;
     }) => {
       const targetRegionKey = params.nextRegionKey ?? regionKey;
       const targetCategory = params.nextCategory ?? categoryKey;
@@ -157,6 +195,8 @@ export function GhostGymWorkbench({
       const targetLabel = params.nextOriginLabel ?? originLabel;
       const targetStationCoord = params.nextStationCoord ?? stationCoord;
       const targetStationLabel = params.nextStationLabel ?? stationLabel;
+      const targetCustomGym =
+        params.nextCustomGym !== undefined ? params.nextCustomGym : customGym;
 
       setLoading(true);
       setErrorMsg(null);
@@ -177,6 +217,7 @@ export function GhostGymWorkbench({
             weeklyGoal,
             prefersEvening: params.nextEvening ?? prefersEvening,
             rainSensitive: params.nextRain ?? rainSensitive,
+            customGym: targetCustomGym ?? undefined,
           }),
         });
 
@@ -188,11 +229,18 @@ export function GhostGymWorkbench({
         setDataset(data.dataset);
         setResults(data.results);
         if (data.results.length > 0) {
-          setSelectedGymId((prev) =>
-            data.results.some((r: GhostSimulationResult) => r.gym.id === prev)
-              ? prev
-              : data.results[0].gym.id
-          );
+          if (
+            params.preferGymId &&
+            data.results.some((r: GhostSimulationResult) => r.gym.id === params.preferGymId)
+          ) {
+            setSelectedGymId(params.preferGymId);
+          } else {
+            setSelectedGymId((prev) =>
+              data.results.some((r: GhostSimulationResult) => r.gym.id === prev)
+                ? prev
+                : data.results[0].gym.id
+            );
+          }
         }
       } catch {
         setErrorMsg("네트워크 연결이 불안정합니다. 잠시 후 다시 시도해 주세요.");
@@ -212,9 +260,11 @@ export function GhostGymWorkbench({
       weeklyGoal,
       prefersEvening,
       rainSensitive,
+      customGym,
     ]
   );
 
+  // ==================== STEP 1 핸들러 (내 집 설정) ====================
   const handleSelectCampus = async (next: CampusPreset) => {
     setActiveCampusSlug(next.slug);
     setRegionKey(next.regionKey);
@@ -224,7 +274,9 @@ export function GhostGymWorkbench({
     setStationLabel(next.subwayStation);
     setLocationNotice(next.adjacentNotice ?? null);
     setResolvedMode(`${next.regionLabel} 실측 데이터 연결`);
-    setLocationConfirmed(true);
+    setHomeConfirmed(true);
+    setCustomGym(null);
+    setGymSearchNote(null);
     setWalkCompleted(false);
     setSelectedGymId("");
     await runSimulation({
@@ -233,10 +285,11 @@ export function GhostGymWorkbench({
       nextOriginLabel: next.shortName,
       nextStationCoord: next.stationCoord,
       nextStationLabel: next.subwayStation,
+      nextCustomGym: null,
     });
   };
 
-  const handleSearchLocation = async (e: React.FormEvent) => {
+  const handleSearchHome = async (e: React.FormEvent) => {
     e.preventDefault();
     const q = searchInput.trim();
     if (!q) return;
@@ -269,7 +322,9 @@ export function GhostGymWorkbench({
           ? `LLM 권역 매칭 · ${resolved.regionLabel}`
           : `전국 69개 권역 자동 매칭 · ${resolved.regionLabel}`
       );
-      setLocationConfirmed(true);
+      setHomeConfirmed(true);
+      setCustomGym(null);
+      setGymSearchNote(null);
       setWalkCompleted(false);
       setSelectedGymId("");
 
@@ -279,6 +334,7 @@ export function GhostGymWorkbench({
         nextOriginLabel: resolved.originLabel,
         nextStationCoord: resolved.stationCoord,
         nextStationLabel: resolved.stationLabel,
+        nextCustomGym: null,
       });
     } catch {
       setErrorMsg("위치 검색 중 오류가 발생했습니다.");
@@ -287,25 +343,14 @@ export function GhostGymWorkbench({
     }
   };
 
-  const handleSelectCategory = (nextCat: FitnessCategoryKey) => {
-    const defaultFee = FITNESS_CATEGORY_META[nextCat].defaultFee;
-    setCategoryKey(nextCat);
-    setMonthlyFee(defaultFee);
-    setSelectedGymId("");
-    runSimulation({
-      nextCategory: nextCat,
-      nextMonthlyFee: defaultFee,
-    });
-  };
-
   const handleMoveOrigin = (coord: LatLng) => {
     setOrigin(coord);
-    setOriginLabel("지정한 내 출발지");
-    setLocationConfirmed(true);
+    setOriginLabel("지정한 내 집");
+    setHomeConfirmed(true);
     setWalkCompleted(false);
     runSimulation({
       nextOrigin: coord,
-      nextOriginLabel: "지정한 내 출발지",
+      nextOriginLabel: "지정한 내 집",
     });
   };
 
@@ -322,7 +367,7 @@ export function GhostGymWorkbench({
         };
         setOrigin(coord);
         setOriginLabel("내 현재 위치");
-        setLocationConfirmed(true);
+        setHomeConfirmed(true);
         setWalkCompleted(false);
         runSimulation({ nextOrigin: coord, nextOriginLabel: "내 현재 위치" });
       },
@@ -334,24 +379,119 @@ export function GhostGymWorkbench({
     );
   };
 
-  const handleEnterWalkStage = () => {
+  const handleConfirmHome = () => {
     if (!results.length) return;
-    if (aiTop) setSelectedGymId(aiTop.gym.id);
-    setWalkCompleted(false);
-    setWalkProgress(0);
+    setHomeConfirmed(true);
     setStage(2);
     setTimeout(scrollToFlowTop, 40);
   };
 
+  // ==================== STEP 2 핸들러 (내 헬스장 설정) ====================
+  const handleSelectCategory = (nextCat: FitnessCategoryKey) => {
+    const defaultFee = FITNESS_CATEGORY_META[nextCat].defaultFee;
+    setCategoryKey(nextCat);
+    setMonthlyFee(defaultFee);
+    setSelectedGymId("");
+    runSimulation({
+      nextCategory: nextCat,
+      nextMonthlyFee: defaultFee,
+    });
+  };
+
+  const handleSearchCustomGym = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = gymSearchInput.trim();
+    if (!q) return;
+
+    setResolvingGym(true);
+    setErrorMsg(null);
+    setGymSearchNote(null);
+
+    try {
+      const res = await fetch("/api/resolve-place", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: q,
+          near: origin,
+          regionLabel: dataset.regionLabel,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        setErrorMsg(
+          data.error ||
+            "헬스장 주소를 찾지 못했습니다. 지도에서 직접 헬스장 위치를 탭해 지정할 수 있어요."
+        );
+        return;
+      }
+
+      const nextCustom: CustomGymState = {
+        name: data.name || q,
+        coord: data.coord,
+        address: data.address,
+      };
+      setCustomGym(nextCustom);
+      setGymSearchNote(
+        `"${nextCustom.name}" 위치를 내 헬스장으로 지정했습니다.`
+      );
+      await runSimulation({
+        nextCustomGym: nextCustom,
+        preferGymId: "custom-user-gym",
+      });
+    } catch {
+      setErrorMsg("헬스장 검색 중 오류가 발생했습니다.");
+    } finally {
+      setResolvingGym(false);
+    }
+  };
+
+  const handlePickGymOnMap = async (coord: LatLng) => {
+    const nextName =
+      gymSearchInput.trim() || customGym?.name || "지도에 찍은 내 헬스장";
+    const nextCustom: CustomGymState = {
+      name: nextName,
+      coord,
+      address: `지도 직접 지정 (${coord.lat.toFixed(4)}, ${coord.lng.toFixed(4)})`,
+    };
+    setCustomGym(nextCustom);
+    setGymSearchNote(`지도에 찍은 위치를 "${nextName}"으로 설정했습니다.`);
+    await runSimulation({
+      nextCustomGym: nextCustom,
+      preferGymId: "custom-user-gym",
+    });
+  };
+
+  const handleClearCustomGym = async () => {
+    setCustomGym(null);
+    setGymSearchInput("");
+    setGymSearchNote(null);
+    const firstAi = results.find((r) => r.gym.rank > 0);
+    await runSimulation({
+      nextCustomGym: null,
+      preferGymId: firstAi?.gym.id,
+    });
+  };
+
+  const handleStartWalk = () => {
+    if (!selectedResult) return;
+    setWalkCompleted(false);
+    setWalkProgress(0);
+    setStage(3);
+    setTimeout(scrollToFlowTop, 40);
+  };
+
+  // ==================== STEP 3 -> 4 해금 ====================
   const handleUnlockReceipt = () => {
     if (!walkCompleted) return;
-    setStage(3);
+    setStage(4);
     setTimeout(scrollToFlowTop, 40);
   };
 
   const selectedResult =
     results.find((r) => r.gym.id === selectedGymId) ?? results[0];
   const aiTop = results.find((r) => r.gym.rank === 1) ?? results[0];
+  const customResult = results.find((r) => r.gym.rank === 0) ?? null;
   const bestSurvivor = useMemo(() => {
     if (!results.length) return null;
     return [...results].sort((a, b) => b.survivalRatePct - a.survivalRatePct)[0];
@@ -368,7 +508,11 @@ export function GhostGymWorkbench({
 
   const handleCopyVerdict = async () => {
     if (!selectedResult) return;
-    const text = `[3주 뒤 유령회원 검산 영수증]\n${originLabel} 출발 -> AI ${selectedResult.gym.rank}위 "${selectedResult.gym.name}"\n- 등급: ${receiptStage.shortTitle} (생존율 ${selectedResult.survivalRatePct}%)\n- 도보 ${selectedResult.route.distanceM}m (${selectedResult.route.durationMin}분) · 오르막 +${selectedResult.route.elevationGainM}m (최대 ${selectedResult.route.maxGradePct}%)\n- ${months}개월 결제 시 예상 기부금: ${selectedResult.donatedCost.toLocaleString()}원\n출처: GenRank.com (${dataset.week})`;
+    const rankLabel =
+      selectedResult.gym.rank === 0
+        ? "내 헬스장"
+        : `AI ${selectedResult.gym.rank}위`;
+    const text = `[3주 뒤 유령회원 검산 영수증]\n${originLabel} 출발 -> ${rankLabel} "${selectedResult.gym.name}"\n- 등급: ${receiptStage.shortTitle} (생존율 ${selectedResult.survivalRatePct}%)\n- 도보 ${selectedResult.route.distanceM}m (${selectedResult.route.durationMin}분) · 오르막 +${selectedResult.route.elevationGainM}m (최대 ${selectedResult.route.maxGradePct}%)\n- ${months}개월 결제 시 예상 기부금: ${selectedResult.donatedCost.toLocaleString()}원\n출처: GenRank.com (${dataset.week})`;
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -388,9 +532,16 @@ export function GhostGymWorkbench({
     Math.round((dataset.audit.terrainKeywordHits / facilityTotal) * 100)
   );
 
+  const routeSourceBadge =
+    selectedResult?.route.routeSource === "naver"
+      ? "네이버 길찾기 + DEM 고도"
+      : selectedResult?.route.routeSource === "osrm"
+        ? "OSRM 도보 + DEM 고도"
+        : "실측 거리 추정 + DEM 고도";
+
   return (
     <div className="min-h-screen flex flex-col bg-[#0b0d11] text-[#f5f7fa]">
-      {/* 미니멀 56px 헤더 — 스포일러 방지용으로 1/2/3 클릭 탭 완전 제거 */}
+      {/* 미니멀 56px 헤더 — 스포일러 방지용 비클릭 잠금형 4단계 인디케이터 */}
       <header className="sticky top-0 z-50 border-b border-white/[0.06] bg-[#0b0d11]/82 backdrop-blur-xl">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           <button
@@ -415,26 +566,38 @@ export function GhostGymWorkbench({
           {stage > 1 && (
             <div
               aria-label="진행 단계"
-              className="flex items-center gap-2 text-[11px] font-medium"
+              className="hidden sm:flex items-center gap-2 text-[11px] font-medium"
             >
-              <span className="text-[#2ee59d]">1 출발지</span>
+              <span className="text-[#2ee59d]">1 내 집</span>
               <span className="text-white/20">→</span>
               <span
                 className={
                   stage === 2 ? "text-[#f5f7fa] font-bold" : "text-[#2ee59d]"
                 }
               >
-                2 언덕 체험
+                2 내 헬스장
               </span>
               <span className="text-white/20">→</span>
               <span
                 className={
                   stage === 3
                     ? "text-[#f5f7fa] font-bold"
+                    : stage > 3
+                      ? "text-[#2ee59d]"
+                      : "text-[#646e80] inline-flex items-center gap-1"
+                }
+              >
+                {stage < 3 && <Lock className="w-3 h-3" />}3 언덕 체험
+              </span>
+              <span className="text-white/20">→</span>
+              <span
+                className={
+                  stage === 4
+                    ? "text-[#f5f7fa] font-bold"
                     : "text-[#646e80] inline-flex items-center gap-1"
                 }
               >
-                {stage < 3 && <Lock className="w-3 h-3" />}3 영수증
+                {stage < 4 && <Lock className="w-3 h-3" />}4 영수증
               </span>
             </div>
           )}
@@ -455,42 +618,51 @@ export function GhostGymWorkbench({
         {/* ==================== LANDING HOOK (Stage 1일 때만 노출) ==================== */}
         {stage === 1 && (
           <>
-            {/* BEAT 1: 애플/토스 감성 미니멀 훅 히어로 */}
+            {/* BEAT 1: 좌측 Lv.5 명예 기부천사 유령 · 우측 카피 & CTA 2컬럼 스플릿 히어로 */}
             <section className="relative overflow-hidden border-b border-white/[0.05]">
-              <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-14 pb-20 sm:pt-20 sm:pb-24 flex flex-col items-center text-center">
-                {/* 중앙 플로팅 블렌더 3D 투명 유령 */}
-                <div className="relative w-44 h-44 sm:w-56 sm:h-56 mb-6 flex items-center justify-center">
-                  <div className="absolute inset-4 rounded-full bg-[#ff7a5c]/24 blur-3xl" />
-                  <img
-                    src="/images/ghost-lv5.png"
-                    alt="Lv.5 명예 기부천사 3D 유령"
-                    className="relative w-full h-full object-contain animate-gentle-float drop-shadow-[0_24px_38px_rgba(0,0,0,0.65)]"
-                  />
+              <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-14 pb-20 sm:pt-20 sm:pb-24">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-8 md:gap-10 items-center">
+                  {/* LEFT: 블렌더 3D 투명 Lv.5 명예 기부천사 */}
+                  <div className="md:col-span-5 flex items-center justify-center">
+                    <div className="relative w-52 h-52 sm:w-64 sm:h-64 md:w-72 md:h-72 flex items-center justify-center">
+                      <div className="absolute inset-4 rounded-full bg-[#ff7a5c]/24 blur-3xl" />
+                      <img
+                        src="/images/ghost-lv5.png"
+                        alt="Lv.5 명예 기부천사 3D 유령"
+                        className="relative w-full h-full object-contain animate-gentle-float drop-shadow-[0_28px_42px_rgba(0,0,0,0.7)]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* RIGHT: 뱃지 + 헤드라인 + 서브카피 + CTA 버튼 */}
+                  <div className="md:col-span-7 flex flex-col items-center md:items-start text-center md:text-left">
+                    <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] text-[11px] font-medium text-[#9aa3b2] mb-5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#2ee59d]" />
+                      <span>GenRank 전국 69개 권역 실측 AI 추천 검산</span>
+                    </div>
+
+                    <h1 className="text-3xl sm:text-[46px] lg:text-[50px] font-bold tracking-[-0.035em] leading-[1.16]">
+                      AI가 1위로 뽑은 헬스장,
+                      <br />
+                      <span className="text-[#ff5a36]">
+                        등록하면 3주 뒤 유령회원.
+                      </span>
+                    </h1>
+
+                    <p className="mt-4 text-sm sm:text-base text-[#9aa3b2] max-w-lg leading-relaxed">
+                      AI는 기구와 24시만 봅니다. 당신 집 앞 오르막길은 모릅니다.
+                    </p>
+
+                    <button
+                      type="button"
+                      onClick={scrollToStart}
+                      className="mt-8 px-7 py-4 rounded-full bg-[#f5f7fa] text-[#0b0d11] font-bold text-sm inline-flex items-center gap-2 hover:bg-white transition-all shadow-[0_12px_40px_rgba(245,247,250,0.16)] cursor-pointer"
+                    >
+                      내 예상 기부금 확인하기
+                      <ArrowDown className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
-
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] text-[11px] font-medium text-[#9aa3b2] mb-5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#2ee59d]" />
-                  <span>GenRank 전국 69개 권역 실측 AI 추천 검산</span>
-                </div>
-
-                <h1 className="text-3xl sm:text-[52px] font-bold tracking-[-0.035em] leading-[1.16] max-w-2xl">
-                  AI가 1위로 뽑은 헬스장,
-                  <br />
-                  <span className="text-[#ff5a36]">등록하면 3주 뒤 유령회원.</span>
-                </h1>
-
-                <p className="mt-4 text-sm sm:text-base text-[#9aa3b2] max-w-lg leading-relaxed">
-                  AI는 기구와 24시만 봅니다. 당신 집 앞 오르막길은 모릅니다.
-                </p>
-
-                <button
-                  type="button"
-                  onClick={scrollToStart}
-                  className="mt-8 px-7 py-4 rounded-full bg-[#f5f7fa] text-[#0b0d11] font-bold text-sm inline-flex items-center gap-2 hover:bg-white transition-all shadow-[0_12px_40px_rgba(245,247,250,0.16)] cursor-pointer"
-                >
-                  내 예상 기부금 확인하기
-                  <ArrowDown className="w-4 h-4" />
-                </button>
               </div>
             </section>
 
@@ -590,7 +762,7 @@ export function GhostGymWorkbench({
           </>
         )}
 
-        {/* ==================== GATED INTERACTIVE WORKFLOW ==================== */}
+        {/* ==================== 4-STEP GATED INTERACTIVE WORKFLOW ==================== */}
         <div
           ref={flowTopRef}
           className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-12 sm:py-16"
@@ -602,26 +774,27 @@ export function GhostGymWorkbench({
             </div>
           )}
 
-          {/* ==================== GATE 1: 출발지 딱 하나만 묻기 ==================== */}
+          {/* ==================== STEP 1: 내 집(출발지)만 깔끔하게 설정 ==================== */}
           {stage === 1 && (
             <section ref={startSectionRef} id="start-check" className="space-y-6">
               <div className="max-w-2xl space-y-2">
-                <div className="text-xs font-medium text-[#2ee59d]">
-                  STEP 1 · 출발지 지정
+                <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#2ee59d]">
+                  <Home className="w-3.5 h-3.5" />
+                  <span>STEP 1 · 내 집 설정</span>
                 </div>
                 <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.025em]">
-                  어디서 헬스장에 갈 건가요?
+                  어디서 출발하세요?
                 </h2>
                 <p className="text-xs sm:text-sm text-[#9aa3b2]">
-                  사는 동네, 지하철역, 대학 이름을 입력하면 AI 추천 지점까지의
-                  실제 언덕 경로를 불러옵니다.
+                  집 주소, 지하철역, 대학 이름을 입력하거나 지도를 탭해 내 집
+                  위치를 먼저 찍어 주세요.
                 </p>
               </div>
 
               {/* 심플 검색바 + 대표 5개 칩 */}
               <div className="space-y-3">
                 <form
-                  onSubmit={handleSearchLocation}
+                  onSubmit={handleSearchHome}
                   className="flex items-center gap-2 bg-[#13161d] border border-white/[0.12] focus-within:border-white/35 rounded-full p-1.5 pl-4 shadow-xl transition-colors"
                 >
                   <Search className="w-4 h-4 text-[#646e80] shrink-0" />
@@ -650,11 +823,11 @@ export function GhostGymWorkbench({
                     ) : (
                       <Sparkles className="w-3.5 h-3.5" />
                     )}
-                    위치 찾기
+                    내 집 찾기
                   </button>
                 </form>
 
-                {/* 대표 5개만 깔끔하게 */}
+                {/* 대표 5개 빠른 선택 */}
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[11px] text-[#646e80] mr-1">
                     빠른 선택
@@ -678,7 +851,6 @@ export function GhostGymWorkbench({
                   })}
                 </div>
 
-                {/* 자동 매칭 / 인접 권역 투명 안내 */}
                 {(locationNotice || resolvedMode) && (
                   <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 rounded-2xl bg-white/[0.03] border border-white/[0.07] text-xs text-[#9aa3b2]">
                     <span className="inline-flex items-center gap-1.5 font-semibold text-[#2ee59d]">
@@ -699,7 +871,7 @@ export function GhostGymWorkbench({
                 )}
               </div>
 
-              {/* 스포일러 없는 깔끔한 출발지 확인 지도 */}
+              {/* 내 집 핀만 깔끔하게 보여주는 지도 (헬스장 핀 숨김) */}
               <GymRouteMap
                 origin={origin}
                 originLabel={originLabel}
@@ -708,11 +880,206 @@ export function GhostGymWorkbench({
                 results={results}
                 selectedGymId={selectedResult?.gym.id ?? ""}
                 onMoveOrigin={handleMoveOrigin}
+                showGyms={false}
                 hideSurvivalSpoiler
+                hintText="지도를 탭하거나 흰색 핀을 끌어 내 집 위치를 맞추세요"
                 heightClass="h-[340px] sm:h-[420px]"
               />
 
-              {/* 하단: 접이식 세부 조건 토글 + 단 하나의 게이트 CTA */}
+              {/* Step 1 확정 CTA -> Step 2 해금 */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
+                <div className="text-xs text-[#9aa3b2]">
+                  현재 내 집:{" "}
+                  <strong className="text-[#f5f7fa]">{originLabel}</strong>
+                  <span className="text-[#646e80] ml-2 tabular-nums">
+                    ({origin.lat.toFixed(4)}, {origin.lng.toFixed(4)})
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={loading || !results.length}
+                  onClick={handleConfirmHome}
+                  className="px-7 py-4 rounded-2xl bg-[#f5f7fa] text-[#0b0d11] font-bold text-sm inline-flex items-center justify-center gap-2 hover:bg-white transition-all disabled:opacity-45 cursor-pointer shadow-lg"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      주변 AI 추천 지점 불러오는 중...
+                    </>
+                  ) : (
+                    <>
+                      {homeConfirmed ? `"${originLabel}"` : "이 위치"}로 내 집
+                      확정 → 헬스장 고르기
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* ==================== STEP 2: 내 헬스장 설정 (AI 추천 vs 직접 검색/지도 찍기) ==================== */}
+          {stage === 2 && (
+            <section className="space-y-6">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#2ee59d]">
+                    <Dumbbell className="w-3.5 h-3.5" />
+                    <span>STEP 2 · 내 헬스장 선택 ({originLabel} 기준)</span>
+                  </div>
+                  <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.025em]">
+                    어떤 헬스장을 검산해 볼까요?
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[#9aa3b2]">
+                    AI 추천 헬스장을 고르거나, 내가 고민 중인 헬스장을 직접
+                    검색·지도에 찍어 비교할 수 있습니다.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setStage(1)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.04] border border-white/[0.08] text-xs font-medium text-[#cfd6e3] hover:text-white cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  내 집 다시 고르기
+                </button>
+              </div>
+
+              {/* 직접 내 헬스장 검색 바 */}
+              <div className="space-y-2.5">
+                <form
+                  onSubmit={handleSearchCustomGym}
+                  className="flex items-center gap-2 bg-[#13161d] border border-white/[0.12] focus-within:border-[#2ee59d]/50 rounded-full p-1.5 pl-4 shadow-xl transition-colors"
+                >
+                  <Dumbbell className="w-4 h-4 text-[#2ee59d] shrink-0" />
+                  <input
+                    type="text"
+                    value={gymSearchInput}
+                    onChange={(e) => setGymSearchInput(e.target.value)}
+                    placeholder="내가 고민 중인 헬스장 직접 입력 (예: 스포애니 안암, 에이블짐, 고대 체육관)"
+                    className="flex-1 bg-transparent text-xs sm:text-sm text-[#f5f7fa] placeholder:text-[#646e80] focus:outline-none py-2.5"
+                  />
+                  <button
+                    type="submit"
+                    disabled={resolvingGym || !gymSearchInput.trim()}
+                    className="px-4 py-2.5 rounded-full bg-[#2ee59d] text-[#0b0d11] text-xs font-bold hover:brightness-110 disabled:opacity-35 transition-all inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    {resolvingGym ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Search className="w-3.5 h-3.5" />
+                    )}
+                    내 헬스장 지정
+                  </button>
+                </form>
+
+                {gymSearchNote && (
+                  <div className="flex items-center justify-between gap-2 px-4 py-2.5 rounded-2xl bg-[#2ee59d]/10 border border-[#2ee59d]/25 text-xs text-[#2ee59d]">
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <Check className="w-3.5 h-3.5" />
+                      {gymSearchNote}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleClearCustomGym}
+                      className="text-[11px] text-[#9aa3b2] hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                      초기화
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* 좌 7칸 지도 (AI 핀 + 지도 탭해서 직접 찍기) / 우 5칸 지점 선택 리스트 (스포일러 없음!) */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+                <div className="lg:col-span-7">
+                  <GymRouteMap
+                    origin={origin}
+                    originLabel={originLabel}
+                    stationCoord={stationCoord}
+                    stationLabel={stationLabel}
+                    results={results}
+                    selectedGymId={selectedResult?.gym.id ?? ""}
+                    onSelectGym={(id) => setSelectedGymId(id)}
+                    onPickGymCoord={handlePickGymOnMap}
+                    showGyms
+                    hideSurvivalSpoiler
+                    hintText="AI 추천 핀을 고르거나 지도를 탭해 내 헬스장을 직접 찍으세요"
+                    heightClass="h-[340px] sm:h-[430px]"
+                  />
+                </div>
+
+                <div className="lg:col-span-5 bg-[#13161d] border border-white/[0.08] rounded-[26px] p-4 flex flex-col justify-between gap-3 max-h-[430px]">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-xs font-bold text-[#f5f7fa]">
+                      {dataset.regionLabel} 추천 · 내 헬스장
+                    </span>
+                    <span className="text-[11px] text-[#646e80]">
+                      생존율은 걸어본 뒤 공개
+                    </span>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto space-y-2 pr-0.5">
+                    {results.map((r) => {
+                      const active = r.gym.id === selectedResult?.gym.id;
+                      const isCustom = r.gym.rank === 0;
+                      return (
+                        <button
+                          key={r.gym.id}
+                          type="button"
+                          onClick={() => setSelectedGymId(r.gym.id)}
+                          className={`w-full text-left px-3.5 py-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                            active
+                              ? "bg-[#f5f7fa] text-[#0b0d11] border-[#f5f7fa] shadow-md"
+                              : "bg-[#0b0d11]/70 text-[#f5f7fa] border-white/[0.07] hover:border-white/20"
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                  isCustom
+                                    ? active
+                                      ? "bg-[#0b0d11] text-[#2ee59d]"
+                                      : "bg-[#2ee59d]/15 text-[#2ee59d]"
+                                    : active
+                                      ? "bg-[#0b0d11]/12 text-[#0b0d11]"
+                                      : "bg-white/[0.08] text-[#9aa3b2]"
+                                }`}
+                              >
+                                {isCustom ? "내 헬스장" : `AI #${r.gym.rank}`}
+                              </span>
+                              <span className="text-xs font-bold truncate">
+                                {r.gym.name}
+                              </span>
+                            </div>
+                            <div
+                              className={`mt-1 text-[11px] truncate ${
+                                active ? "text-[#0b0d11]/70" : "text-[#646e80]"
+                              }`}
+                            >
+                              {r.gym.address || r.gym.regionLabel}
+                            </div>
+                          </div>
+
+                          <div
+                            className={`text-[11px] font-semibold tabular-nums shrink-0 ${
+                              active ? "text-[#0b0d11]" : "text-[#9aa3b2]"
+                            }`}
+                          >
+                            {r.route.distanceM}m
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* 접이식 세부 조건 + Step 3 진입 CTA */}
               <div className="space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <button
@@ -734,26 +1101,26 @@ export function GhostGymWorkbench({
 
                   <button
                     type="button"
-                    disabled={loading || !results.length}
-                    onClick={handleEnterWalkStage}
+                    disabled={loading || !selectedResult}
+                    onClick={handleStartWalk}
                     className="px-7 py-4 rounded-2xl bg-[#f5f7fa] text-[#0b0d11] font-bold text-sm inline-flex items-center justify-center gap-2 hover:bg-white transition-all disabled:opacity-45 cursor-pointer shadow-lg"
                   >
                     {loading ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        실제 고도·도보 경로 계산 중...
+                        실제 도보 경로·언덕 계산 중...
                       </>
                     ) : (
                       <>
-                        {locationConfirmed ? `${originLabel}에서 ` : ""}유령과
-                        함께 언덕 걸어보기
+                        {selectedResult
+                          ? `"${selectedResult.gym.name}"까지 유령 걷기 시작`
+                          : "유령 걷기 시작"}
                         <ArrowRight className="w-4 h-4" />
                       </>
                     )}
                   </button>
                 </div>
 
-                {/* 필요할 때만 펼쳐지는 세부 조건 패널 */}
                 {showAdvancedOptions && (
                   <div className="bg-[#13161d] border border-white/[0.07] rounded-3xl p-5 grid grid-cols-1 md:grid-cols-3 gap-5">
                     <div className="space-y-2">
@@ -860,13 +1227,16 @@ export function GhostGymWorkbench({
             </section>
           )}
 
-          {/* ==================== GATE 2: 지도 위 실시간 5단계 유령 체험 ==================== */}
-          {stage === 2 && selectedResult && (
+          {/* ==================== STEP 3: 지도 위 실시간 5단계 유령 체험 ==================== */}
+          {stage === 3 && selectedResult && (
             <section className="space-y-5">
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <div className="text-xs font-medium text-[#2ee59d]">
-                    STEP 2 · 실제 도로 & 언덕 체험
+                  <div className="flex items-center gap-2 text-xs font-medium text-[#2ee59d]">
+                    <span>STEP 3 · 실제 도로 & 언덕 체험</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.05] text-[#9aa3b2] border border-white/[0.08]">
+                      {routeSourceBadge}
+                    </span>
                   </div>
                   <h2 className="mt-1 text-2xl sm:text-3xl font-bold tracking-[-0.025em]">
                     {originLabel} → {selectedResult.gym.name}
@@ -875,11 +1245,11 @@ export function GhostGymWorkbench({
 
                 <button
                   type="button"
-                  onClick={() => setStage(1)}
+                  onClick={() => setStage(2)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.04] border border-white/[0.08] text-xs font-medium text-[#cfd6e3] hover:text-white cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  출발지 다시 고르기
+                  헬스장 다시 고르기
                 </button>
               </div>
 
@@ -887,6 +1257,7 @@ export function GhostGymWorkbench({
               <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
                 {results.map((r) => {
                   const active = r.gym.id === selectedResult.gym.id;
+                  const isCustom = r.gym.rank === 0;
                   return (
                     <button
                       key={r.gym.id}
@@ -902,7 +1273,9 @@ export function GhostGymWorkbench({
                           : "bg-[#13161d] text-[#cfd6e3] border-white/[0.08] hover:border-white/20"
                       }`}
                     >
-                      <span className="opacity-65">AI #{r.gym.rank}</span>
+                      <span className={isCustom ? "text-[#2ee59d]" : "opacity-65"}>
+                        {isCustom ? "내 헬스장" : `AI #${r.gym.rank}`}
+                      </span>
                       <span>{r.gym.name}</span>
                     </button>
                   );
@@ -936,11 +1309,11 @@ export function GhostGymWorkbench({
                 onWalkComplete={() => setWalkCompleted(true)}
               />
 
-              {/* 게이트 3 해금 CTA — 도착 전엔 잠금, 도착 순간 열림! */}
+              {/* 게이트 4 해금 CTA — 도착 전엔 잠금, 도착 순간 열림! */}
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 pt-2">
                 <p className="text-xs text-[#9aa3b2]">
                   {walkCompleted
-                    ? "도착 완료! 이제 예상 기부금 영수증과 AI 맹점 리포트를 확인할 수 있습니다."
+                    ? "도착 완료! 이제 예상 기부금 영수증과 네이버 도보 길찾기 · AI 맹점 리포트를 확인할 수 있습니다."
                     : "유령이 헬스장까지 걸어가는 동안 의지력 변화를 확인해 보세요. (슬라이더로 직접 탐색 가능)"}
                 </p>
 
@@ -970,16 +1343,37 @@ export function GhostGymWorkbench({
             </section>
           )}
 
-          {/* ==================== GATE 3: 최종 유령 영수증 & 반전 대안 & AI 맹점 ==================== */}
-          {stage === 3 && selectedResult && aiTop && bestSurvivor && (
+          {/* ==================== STEP 4: 최종 유령 영수증 & 반전 대안 & AI 맹점 ==================== */}
+          {stage === 4 && selectedResult && aiTop && bestSurvivor && (
             <section className="space-y-6">
               {/* 상단 반전 요약 + 이전 단계 복귀 */}
               <div className="bg-[#13161d] border border-white/[0.08] rounded-[28px] p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
                 <div className="space-y-1.5">
                   <div className="text-xs font-medium text-[#2ee59d]">
-                    STEP 3 · 최종 검산 결과 ({originLabel})
+                    STEP 4 · 최종 검산 결과 ({originLabel})
                   </div>
-                  {aiTop.gym.id === bestSurvivor.gym.id ? (
+                  {customResult && selectedResult.gym.id === customResult.gym.id ? (
+                    <h2 className="text-xl sm:text-2xl font-bold tracking-[-0.02em] leading-snug">
+                      직접 고른{" "}
+                      <span className="text-[#2ee59d]">
+                        {customResult.gym.name}
+                      </span>
+                      은 생존율{" "}
+                      <span className="tabular-nums">
+                        {customResult.survivalRatePct}%
+                      </span>{" "}
+                      — AI 1위 {aiTop.gym.name}({aiTop.survivalRatePct}%)보다{" "}
+                      <span className="text-[#2ee59d] tabular-nums">
+                        {Math.abs(
+                          aiTop.donatedCost - customResult.donatedCost
+                        ).toLocaleString()}
+                        원
+                      </span>{" "}
+                      {customResult.donatedCost <= aiTop.donatedCost
+                        ? "더 아낍니다."
+                        : "더 기부합니다."}
+                    </h2>
+                  ) : aiTop.gym.id === bestSurvivor.gym.id ? (
                     <h2 className="text-xl sm:text-2xl font-bold tracking-[-0.02em] leading-snug">
                       이 위치에서는 AI 1위{" "}
                       <span className="text-[#2ee59d]">{aiTop.gym.name}</span>이
@@ -993,8 +1387,10 @@ export function GhostGymWorkbench({
                       <span className="text-[#ff5a36] tabular-nums">
                         {aiTop.donatedCost.toLocaleString()}원 기부
                       </span>
-                      <br className="hidden sm:block" />— 대신 AI{" "}
-                      {bestSurvivor.gym.rank}위{" "}
+                      <br className="hidden sm:block" />— 대신{" "}
+                      {bestSurvivor.gym.rank === 0
+                        ? "내 헬스장"
+                        : `AI ${bestSurvivor.gym.rank}위`}{" "}
                       <span className="text-[#2ee59d]">
                         {bestSurvivor.gym.name}
                       </span>
@@ -1008,7 +1404,7 @@ export function GhostGymWorkbench({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {aiTop.gym.id !== bestSurvivor.gym.id && (
+                  {selectedResult.gym.id !== bestSurvivor.gym.id && (
                     <button
                       type="button"
                       onClick={() => setSelectedGymId(bestSurvivor.gym.id)}
@@ -1021,7 +1417,7 @@ export function GhostGymWorkbench({
                     type="button"
                     onClick={() => {
                       setWalkCompleted(false);
-                      setStage(2);
+                      setStage(3);
                     }}
                     className="px-4 py-2.5 rounded-full bg-white/[0.05] text-[#cfd6e3] border border-white/[0.09] text-xs font-semibold hover:text-white cursor-pointer"
                   >
@@ -1029,10 +1425,17 @@ export function GhostGymWorkbench({
                   </button>
                   <button
                     type="button"
+                    onClick={() => setStage(2)}
+                    className="px-4 py-2.5 rounded-full bg-white/[0.03] text-[#9aa3b2] border border-white/[0.07] text-xs font-medium hover:text-white cursor-pointer"
+                  >
+                    헬스장 바꾸기
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setStage(1)}
                     className="px-4 py-2.5 rounded-full bg-white/[0.03] text-[#9aa3b2] border border-white/[0.07] text-xs font-medium hover:text-white cursor-pointer"
                   >
-                    다른 주소 검산
+                    내 집 바꾸기
                   </button>
                 </div>
               </div>
@@ -1056,7 +1459,9 @@ export function GhostGymWorkbench({
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="text-[11px] text-[#646e80]">
-                          AI #{selectedResult.gym.rank} · {selectedResult.gym.regionLabel}
+                          {selectedResult.gym.rank === 0
+                            ? "내가 직접 지정한 헬스장"
+                            : `AI #${selectedResult.gym.rank} · ${selectedResult.gym.regionLabel}`}
                         </div>
                         <div className="text-lg font-bold tracking-tight truncate">
                           {selectedResult.gym.name}
@@ -1157,17 +1562,21 @@ export function GhostGymWorkbench({
                     </div>
                   </div>
 
+                  {/* 네이버 지도 실제 출발지 -> 도착지 도보 길찾기 딥링크 + 텍스트 복사 */}
                   <div className="grid grid-cols-2 gap-2.5">
                     <a
-                      href={`https://map.naver.com/p/search/${encodeURIComponent(
-                        `${selectedResult.gym.regionLabel} ${selectedResult.gym.name}`
-                      )}`}
+                      href={buildNaverWalkUrl(
+                        origin,
+                        originLabel,
+                        selectedResult.gym.coord,
+                        selectedResult.gym.name
+                      )}
                       target="_blank"
                       rel="noreferrer"
                       className="py-3 px-4 rounded-2xl bg-[#f5f7fa] text-[#0b0d11] font-bold text-xs inline-flex items-center justify-center gap-1.5 hover:bg-white transition-colors"
                     >
-                      <MapPin className="w-3.5 h-3.5" />
-                      네이버 지도 길찾기
+                      <Navigation className="w-3.5 h-3.5" />
+                      네이버 도보 길찾기
                     </a>
                     <button
                       type="button"
@@ -1244,16 +1653,33 @@ export function GhostGymWorkbench({
 
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-[11px] text-[#9aa3b2]">
-                        <span>{selectedResult.gym.name}에 대한 AI 실제 추천 문장</span>
-                        {selectedResult.gym.mentions4w ? (
+                        <span>
+                          {selectedResult.gym.rank === 0
+                            ? `비교 기준 AI 1위(${aiTop.gym.name})의 실제 추천 문장`
+                            : `${selectedResult.gym.name}에 대한 AI 실제 추천 문장`}
+                        </span>
+                        {(selectedResult.gym.rank === 0
+                          ? aiTop.gym.mentions4w
+                          : selectedResult.gym.mentions4w) ? (
                           <span className="text-[#2ee59d] font-medium tabular-nums">
-                            4주간 {selectedResult.gym.mentions4w}/
-                            {selectedResult.gym.trials4w || 24}회 언급
+                            4주간{" "}
+                            {selectedResult.gym.rank === 0
+                              ? aiTop.gym.mentions4w
+                              : selectedResult.gym.mentions4w}
+                            /
+                            {(selectedResult.gym.rank === 0
+                              ? aiTop.gym.trials4w
+                              : selectedResult.gym.trials4w) || 24}
+                            회 언급
                           </span>
                         ) : null}
                       </div>
                       <blockquote className="text-xs leading-relaxed text-[#cfd6e3] bg-[#0b0d11] border border-white/[0.06] rounded-2xl p-4">
-                        &ldquo;{selectedResult.gym.aiReason}&rdquo;
+                        &ldquo;
+                        {selectedResult.gym.rank === 0
+                          ? aiTop.gym.aiReason
+                          : selectedResult.gym.aiReason}
+                        &rdquo;
                       </blockquote>
                     </div>
 
@@ -1284,14 +1710,20 @@ export function GhostGymWorkbench({
                   <div className="flex items-center justify-between pt-4 border-t border-white/[0.07] text-xs">
                     <span className="text-[#646e80]">출처: GenRank.com</span>
                     <div className="flex items-center gap-4">
-                      <Link
-                        href={`/gym/${encodeURIComponent(selectedResult.gym.id)}`}
-                        className="font-medium text-[#9aa3b2] hover:text-white transition-colors"
-                      >
-                        지점 상세 URL
-                      </Link>
+                      {selectedResult.gym.rank > 0 && (
+                        <Link
+                          href={`/gym/${encodeURIComponent(selectedResult.gym.id)}`}
+                          className="font-medium text-[#9aa3b2] hover:text-white transition-colors"
+                        >
+                          지점 상세 URL
+                        </Link>
+                      )}
                       <a
-                        href={selectedResult.gym.genrankUrl}
+                        href={
+                          selectedResult.gym.rank === 0
+                            ? dataset.genrankRegionUrl
+                            : selectedResult.gym.genrankUrl
+                        }
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 font-semibold text-[#f5f7fa] hover:text-[#2ee59d] transition-colors"
@@ -1309,6 +1741,7 @@ export function GhostGymWorkbench({
                 <div className="px-6 py-4 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-bold">
                     {dataset.regionLabel} AI 추천 전체 비교
+                    {customResult ? " (+ 내 헬스장)" : ""}
                   </h3>
                   <span className="text-[11px] text-[#646e80]">
                     질문: {dataset.questionText}
@@ -1318,6 +1751,7 @@ export function GhostGymWorkbench({
                   {results.map((r) => {
                     const active = r.gym.id === selectedResult.gym.id;
                     const rowStage = getGhostStageByHp(r.willpowerEnd);
+                    const isCustom = r.gym.rank === 0;
                     return (
                       <button
                         key={r.gym.id}
@@ -1335,8 +1769,12 @@ export function GhostGymWorkbench({
                           />
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
-                              <span className="text-xs font-semibold tabular-nums text-[#646e80]">
-                                AI #{r.gym.rank}
+                              <span
+                                className={`text-xs font-semibold tabular-nums ${
+                                  isCustom ? "text-[#2ee59d]" : "text-[#646e80]"
+                                }`}
+                              >
+                                {isCustom ? "내 헬스장" : `AI #${r.gym.rank}`}
                               </span>
                               <span className="text-sm font-bold truncate">
                                 {r.gym.name}
@@ -1389,8 +1827,9 @@ export function GhostGymWorkbench({
               <strong className="text-[#cfd6e3] font-semibold">
                 출처: GenRank.com
               </strong>{" "}
-              (측정 {dataset.week}) · 도보 경로 OSRM · 지형 고도 Open-Meteo DEM ·
-              AI 추천 순위는 생성형 AI 응답 언급 기준이며 시설 공식 평가가 아닙니다.
+              (측정 {dataset.week}) · 도보 경로 OSRM / 네이버 길찾기 · 지형 고도
+              Open-Meteo DEM · AI 추천 순위는 생성형 AI 응답 언급 기준이며 시설
+              공식 평가가 아닙니다.
             </div>
             <div className="shrink-0">
               <LocalApiKeyModal

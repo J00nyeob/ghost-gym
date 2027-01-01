@@ -22,9 +22,12 @@ interface Props {
   selectedGymId: string;
   onSelectGym?: (id: string) => void;
   onMoveOrigin?: (coord: LatLng) => void;
+  onPickGymCoord?: (coord: LatLng) => void;
   activeRunnerPoint?: ActiveRunnerPoint | null;
   hideSurvivalSpoiler?: boolean;
+  showGyms?: boolean;
   compact?: boolean;
+  hintText?: string;
   heightClass?: string;
 }
 
@@ -97,9 +100,12 @@ export default function GymRouteMap({
   selectedGymId,
   onSelectGym,
   onMoveOrigin,
+  onPickGymCoord,
   activeRunnerPoint,
   hideSurvivalSpoiler = false,
+  showGyms = true,
   compact = false,
+  hintText,
   heightClass = "h-[360px] sm:h-[440px]",
 }: Props) {
   const naverContainerRef = useRef<HTMLDivElement | null>(null);
@@ -114,6 +120,11 @@ export default function GymRouteMap({
     setPosition?: (ll: unknown) => void;
     setIcon?: (icon: Record<string, unknown>) => void;
   } | null>(null);
+
+  const onMoveOriginRef = useRef(onMoveOrigin);
+  const onPickGymCoordRef = useRef(onPickGymCoord);
+  onMoveOriginRef.current = onMoveOrigin;
+  onPickGymCoordRef.current = onPickGymCoord;
 
   const [naverClientId, setNaverClientId] = useState<string | null>(
     process.env.NEXT_PUBLIC_NAVER_MAP_CLIENT_ID || null
@@ -183,16 +194,15 @@ export default function GymRouteMap({
         zoomControl: false,
         mapDataControl: false,
       });
-      if (onMoveOrigin) {
-        nmaps.Event.addListener(map, "click", (e) => {
-          if (e?.coord) {
-            onMoveOrigin({
-              lat: Number(e.coord.lat().toFixed(5)),
-              lng: Number(e.coord.lng().toFixed(5)),
-            });
-          }
-        });
-      }
+      nmaps.Event.addListener(map, "click", (e) => {
+        if (!e?.coord) return;
+        const coord = {
+          lat: Number(e.coord.lat().toFixed(5)),
+          lng: Number(e.coord.lng().toFixed(5)),
+        };
+        if (onPickGymCoordRef.current) onPickGymCoordRef.current(coord);
+        else if (onMoveOriginRef.current) onMoveOriginRef.current(coord);
+      });
       naverMapRef.current = map;
     }
 
@@ -241,7 +251,7 @@ export default function GymRouteMap({
     }
 
     const selected = results.find((r) => r.gym.id === selectedGymId) ?? results[0];
-    if (selected?.route.routeCoords?.length && !hideSurvivalSpoiler) {
+    if (showGyms && selected?.route.routeCoords?.length && !hideSurvivalSpoiler) {
       const isDanger = selected.survivalRatePct < 55;
       const routeLine = new nmaps.Polyline({
         map,
@@ -256,22 +266,30 @@ export default function GymRouteMap({
       }
     }
 
-    const displayResults = compact && selected ? [selected] : results;
+    const displayResults = !showGyms ? [] : compact && selected ? [selected] : results;
     for (const r of displayResults) {
       const gLL = new nmaps.LatLng(r.gym.coord.lat, r.gym.coord.lng);
       bounds.extend(gLL);
       const isSel = r.gym.id === selected?.gym.id;
+      const isCustom = r.gym.rank === 0;
       const isSafe = r.survivalRatePct >= 55;
-      const dot = hideSurvivalSpoiler ? "#9aa3b2" : isSafe ? "#2ee59d" : "#ff5a36";
+      const dot = isCustom
+        ? "#2ee59d"
+        : hideSurvivalSpoiler
+          ? "#9aa3b2"
+          : isSafe
+            ? "#2ee59d"
+            : "#ff5a36";
+      const label = isCustom ? `내 헬스장 · ${r.gym.name}` : `AI #${r.gym.rank}`;
 
       const m = new nmaps.Marker({
         position: gLL,
         map,
         zIndex: isSel ? 500 : 120,
         icon: {
-          content: `<button style="transform:translate(-50%,-50%) scale(${isSel && !hideSurvivalSpoiler ? 1.08 : 0.96});cursor:pointer;display:flex;align-items:center;gap:5px;background:${isSel && !hideSurvivalSpoiler ? "#f5f7fa" : "rgba(19,22,29,0.92)"};color:${isSel && !hideSurvivalSpoiler ? "#0b0d11" : "#f5f7fa"};border:1px solid ${isSel && !hideSurvivalSpoiler ? "#f5f7fa" : "rgba(255,255,255,0.16)"};padding:5px 10px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,0.48);">
+          content: `<button style="transform:translate(-50%,-50%) scale(${isSel ? 1.08 : 0.96});cursor:pointer;display:flex;align-items:center;gap:5px;background:${isSel ? "#f5f7fa" : "rgba(19,22,29,0.92)"};color:${isSel ? "#0b0d11" : "#f5f7fa"};border:1px solid ${isSel ? "#f5f7fa" : "rgba(255,255,255,0.16)"};padding:5px 10px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,0.48);">
             <span style="width:7px;height:7px;border-radius:999px;background:${dot};display:inline-block;"></span>
-            <span>AI #${r.gym.rank}</span>
+            <span>${label}</span>
             ${hideSurvivalSpoiler ? "" : `<span style="opacity:0.75;">${r.survivalRatePct}%</span>`}
           </button>`,
         },
@@ -282,7 +300,9 @@ export default function GymRouteMap({
       naverOverlaysRef.current.push(m);
     }
 
-    map.fitBounds(bounds, { top: 56, right: 56, bottom: 56, left: 56 });
+    if (displayResults.length > 0 || (stationCoord && !compact)) {
+      map.fitBounds(bounds, { top: 56, right: 56, bottom: 56, left: 56 });
+    }
   }, [
     mapEngine,
     naverReady,
@@ -293,6 +313,7 @@ export default function GymRouteMap({
     results,
     selectedGymId,
     hideSurvivalSpoiler,
+    showGyms,
     compact,
   ]);
 
@@ -312,14 +333,14 @@ export default function GymRouteMap({
         maxZoom: 19,
       }).addTo(map);
 
-      if (onMoveOrigin) {
-        map.on("click", (e: L.LeafletMouseEvent) => {
-          onMoveOrigin({
-            lat: Number(e.latlng.lat.toFixed(5)),
-            lng: Number(e.latlng.lng.toFixed(5)),
-          });
-        });
-      }
+      map.on("click", (e: L.LeafletMouseEvent) => {
+        const coord = {
+          lat: Number(e.latlng.lat.toFixed(5)),
+          lng: Number(e.latlng.lng.toFixed(5)),
+        };
+        if (onPickGymCoordRef.current) onPickGymCoordRef.current(coord);
+        else if (onMoveOriginRef.current) onMoveOriginRef.current(coord);
+      });
 
       leafletMapRef.current = map;
       leafletGroupRef.current = L.layerGroup().addTo(map);
@@ -370,7 +391,7 @@ export default function GymRouteMap({
     }
 
     const selected = results.find((r) => r.gym.id === selectedGymId) ?? results[0];
-    if (selected?.route.routeCoords?.length && !hideSurvivalSpoiler) {
+    if (showGyms && selected?.route.routeCoords?.length && !hideSurvivalSpoiler) {
       const isDanger = selected.survivalRatePct < 55;
       L.polyline(selected.route.routeCoords, {
         color: isDanger ? "#ff5a36" : "#2ee59d",
@@ -382,18 +403,26 @@ export default function GymRouteMap({
       }
     }
 
-    const displayResults = compact && selected ? [selected] : results;
+    const displayResults = !showGyms ? [] : compact && selected ? [selected] : results;
     for (const r of displayResults) {
       boundsPoints.push([r.gym.coord.lat, r.gym.coord.lng]);
       const isSel = r.gym.id === selected?.gym.id;
+      const isCustom = r.gym.rank === 0;
       const isSafe = r.survivalRatePct >= 55;
-      const dot = hideSurvivalSpoiler ? "#9aa3b2" : isSafe ? "#2ee59d" : "#ff5a36";
+      const dot = isCustom
+        ? "#2ee59d"
+        : hideSurvivalSpoiler
+          ? "#9aa3b2"
+          : isSafe
+            ? "#2ee59d"
+            : "#ff5a36";
+      const label = isCustom ? `내 헬스장 · ${r.gym.name}` : `AI #${r.gym.rank}`;
 
       const gymIcon = L.divIcon({
         className: "ghost-gym-marker",
-        html: `<button style="transform:translate(-50%,-50%) scale(${isSel && !hideSurvivalSpoiler ? 1.08 : 0.96});cursor:pointer;display:flex;align-items:center;gap:5px;background:${isSel && !hideSurvivalSpoiler ? "#f5f7fa" : "rgba(19,22,29,0.92)"};color:${isSel && !hideSurvivalSpoiler ? "#0b0d11" : "#f5f7fa"};border:1px solid ${isSel && !hideSurvivalSpoiler ? "#f5f7fa" : "rgba(255,255,255,0.16)"};padding:5px 10px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,0.48);">
+        html: `<button style="transform:translate(-50%,-50%) scale(${isSel ? 1.08 : 0.96});cursor:pointer;display:flex;align-items:center;gap:5px;background:${isSel ? "#f5f7fa" : "rgba(19,22,29,0.92)"};color:${isSel ? "#0b0d11" : "#f5f7fa"};border:1px solid ${isSel ? "#f5f7fa" : "rgba(255,255,255,0.16)"};padding:5px 10px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,0.48);">
           <span style="width:7px;height:7px;border-radius:999px;background:${dot};display:inline-block;"></span>
-          <span>AI #${r.gym.rank}</span>
+          <span>${label}</span>
           ${hideSurvivalSpoiler ? "" : `<span style="opacity:0.75;">${r.survivalRatePct}%</span>`}
         </button>`,
         iconSize: [0, 0],
@@ -414,6 +443,8 @@ export default function GymRouteMap({
         padding: compact ? [64, 54] : [56, 56],
         maxZoom: 16,
       });
+    } else {
+      map.setView([origin.lat, origin.lng], 16);
     }
   }, [
     mapEngine,
@@ -424,6 +455,7 @@ export default function GymRouteMap({
     results,
     selectedGymId,
     hideSurvivalSpoiler,
+    showGyms,
     compact,
   ]);
 
@@ -501,10 +533,15 @@ export default function GymRouteMap({
         <div ref={leafletContainerRef} className="w-full h-full dark-osm-tiles" />
       )}
 
-      {!compact && onMoveOrigin && (
+      {!compact && (hintText || onMoveOrigin || onPickGymCoord) && (
         <div className="absolute bottom-3.5 left-3.5 z-[400] bg-[#0b0d11]/82 backdrop-blur-xl border border-white/[0.1] px-3.5 py-2 rounded-full text-[11px] text-[#cfd6e3] flex items-center gap-2 shadow-lg">
           <span className="w-2 h-2 rounded-full bg-[#f5f7fa]" />
-          <span>지도를 탭하거나 흰색 핀을 끌어 내 출발지를 정확히 맞추세요</span>
+          <span>
+            {hintText ||
+              (onPickGymCoord
+                ? "AI 추천 핀을 누르거나, 지도를 탭해 내 헬스장 위치를 직접 찍으세요"
+                : "지도를 탭하거나 흰색 핀을 끌어 내 집 위치를 맞추세요")}
+          </span>
         </div>
       )}
 
