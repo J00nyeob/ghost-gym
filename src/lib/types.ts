@@ -179,3 +179,92 @@ export interface GenRankRegionDataset {
   audit: AiResponseAudit;
   gyms: GenRankGymEntity[];
 }
+
+export interface HomeBenchmarkRow {
+  campus: CampusPreset;
+  categoryKey: FitnessCategoryKey;
+  week: string;
+  questionText: string;
+  genrankCategoryUrl: string;
+  genrankRegionUrl: string;
+  aiTop: GhostSimulationResult;
+  aiTopEntityUrl: string;
+  bestSurvivor: GhostSimulationResult;
+  bestSurvivorEntityUrl: string;
+  survivalGainPct: number;
+  donatedSavingsWon: number;
+  audit: AiResponseAudit;
+}
+
+export interface HomeBenchmarkReport {
+  latestWeek: string;
+  totalRegionsAnalyzed: number;
+  totalFacilityHits: number;
+  totalTerrainHits: number;
+  totalCitations: number;
+  rows: HomeBenchmarkRow[];
+  featuredCitations: (AiCitationItem & { regionLabel: string })[];
+}
+
+export interface SavedWatchlistItem {
+  id: string;
+  gymId: string;
+  gymName: string;
+  gymRank: number;
+  regionKey: string;
+  regionLabel: string;
+  categoryKey: FitnessCategoryKey;
+  origin: LatLng;
+  originLabel: string;
+  gymCoord: LatLng;
+  monthlyFee: number;
+  months: number;
+  survivalRatePct: number;
+  donatedCost: number;
+  distanceM: number;
+  durationMin: number;
+  elevationGainM: number;
+  maxGradePct: number;
+  savedWeek: string;
+  savedAt: string;
+  genrankEntityUrl: string;
+  genrankRegionUrl: string;
+}
+
+export interface MateMatchGymItem {
+  gym: GenRankGymEntity;
+  genrankEntityUrl: string;
+  genrankRegionUrl: string;
+  personA: GhostSimulationResult;
+  personB: GhostSimulationResult;
+  fairnessScore: number;
+  minSurvivalPct: number;
+  avgSurvivalPct: number;
+  survivalGapPct: number;
+  combinedDonatedCost: number;
+}
+
+export interface MateMatchResponse {
+  regionKey: string;
+  regionLabel: string;
+  categoryKey: FitnessCategoryKey;
+  week: string;
+  questionText: string;
+  genrankCategoryUrl: string;
+  genrankRegionUrl: string;
+  homeALabel: string;
+  homeBLabel: string;
+  aiTopMatch: MateMatchGymItem;
+  fairestMatch: MateMatchGymItem;
+  matches: MateMatchGymItem[];
+}
+
+export interface GenRankStatusResponse {
+  latestWeek: string;
+  cachedWeek: string;
+  hasNewWeek: boolean;
+  checkedAt: string;
+  source: "live-runs-api" | "disk-cache";
+  cachedRegionCount: number;
+  nextScheduledCheckKst: string;
+}

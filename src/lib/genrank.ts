@@ -9,8 +9,10 @@ import {
   FitnessCategoryKey,
   GenRankGymEntity,
   GenRankRegionDataset,
+  GenRankStatusResponse,
   LatLng,
 } from "@/lib/types";
+import { buildGenRankEntityUrl } from "@/lib/genrank-links";
 
 const GENRANK_API_BASE = "https://www.genrank.com/api/v2";
 const CACHE_FILE_PATH = path.join(process.cwd(), "src", "data", "genrank-cache.json");
@@ -496,7 +498,13 @@ async function fetchLiveRegionFromGenRank(
       categoryKey,
       questionSlug,
       questionText: qRes.question?.text ?? `${matchedRegionLabel} 추천`,
-      genrankUrl: regionUrl,
+      genrankUrl: buildGenRankEntityUrl({
+        id: item.slug || item.id,
+        slug: item.slug,
+        rank,
+        categoryKey,
+        regionKey,
+      }),
       week,
       address: geo.address,
       coord: geo.coord,
@@ -599,4 +607,64 @@ export async function getGymByIdAcrossRegions(
     }
   }
   return null;
+}
+
+interface RawRunsResponse {
+  runs?: { week_start?: string; status?: string }[];
+  latest_week?: string;
+}
+
+let lastKnownLiveWeek: string | null = null;
+let statusCache: { expiresAt: number; value: GenRankStatusResponse } | null = null;
+
+/**
+ * GenRank API v2 `GET /runs?language=ko`를 주기적으로 확인해
+ * 새로운 주간 측정(week_start)이 발표되면 메모리 캐시를 자동 무효화합니다.
+ */
+export async function checkLatestGenRankStatus(
+  forceRefresh = false
+): Promise<GenRankStatusResponse> {
+  if (!forceRefresh && statusCache && statusCache.expiresAt > Date.now()) {
+    return statusCache.value;
+  }
+
+  const disk = readDiskCache();
+  const cachedWeek = disk?.latestWeek ?? "2026-12-27";
+  const cachedRegionCount = disk?.regions
+    ? Object.keys(disk.regions).length
+    : 0;
+
+  let latestWeek = cachedWeek;
+  let source: "live-runs-api" | "disk-cache" = "disk-cache";
+
+  const runsData = await genrankFetch<RawRunsResponse>("/runs?language=ko", 3600);
+  if (runsData) {
+    const detected =
+      runsData.latest_week ||
+      runsData.runs?.find((r) => r.week_start)?.week_start;
+    if (detected) {
+      latestWeek = detected;
+      source = "live-runs-api";
+      if (lastKnownLiveWeek && lastKnownLiveWeek !== detected) {
+        clearGenRankMemoryCache();
+      }
+      lastKnownLiveWeek = detected;
+    }
+  }
+
+  const value: GenRankStatusResponse = {
+    latestWeek,
+    cachedWeek,
+    hasNewWeek: latestWeek !== cachedWeek,
+    checkedAt: new Date().toISOString(),
+    source,
+    cachedRegionCount,
+    nextScheduledCheckKst: "매주 월요일 12:00 KST (Vercel Cron)",
+  };
+
+  statusCache = {
+    expiresAt: Date.now() + 1000 * 60 * 30,
+    value,
+  };
+  return value;
 }

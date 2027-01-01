@@ -46,22 +46,25 @@ export default function OpenGraphImage() {
           <span>출처: GenRank.com · 전국 69개 권역</span>
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
           <div
             style={{
-              fontSize: 64,
+              display: "flex",
+              flexDirection: "column",
+              gap: 6,
+              fontSize: 60,
               fontWeight: 800,
               lineHeight: 1.15,
               letterSpacing: "-0.03em",
             }}
           >
-            AI가 1위로 뽑은 헬스장,
-            <br />
-            <span style={{ color: "#ff5a36" }}>집에서 언덕 10분이면</span> 3주 뒤
-            유령회원.
+            <span>헬스장 3주 만에 안 가는 이유,</span>
+            <span style={{ color: "#ff5a36" }}>
+              결국 집에서 가는 길입니다.
+            </span>
           </div>
-          <div style={{ fontSize: 26, color: "#9aa3b2", lineHeight: 1.4 }}>
-            실제 도보 경로 · DEM 언덕 경사도 · 하교 우회로 등록 전 예상 기부금을
+          <div style={{ fontSize: 25, color: "#9aa3b2", lineHeight: 1.4 }}>
+            실제 도보 경로 · 30m DEM 언덕 경사도로 등록 전 예상 기부금을
             검산합니다.
           </div>
         </div>
@@ -77,9 +80,9 @@ export default function OpenGraphImage() {
             color: "#646e80",
           }}
         >
-          <span>OSRM 도보 · Open-Meteo 실측 고도 · GenRank API v2</span>
+          <span>TMAP 보행자 · Open-Meteo 30m 고도 · GenRank API v2</span>
           <span style={{ color: "#2ee59d", fontWeight: 700 }}>
-            AI 맹점 팩트체크 & 기부금 영수증
+            AI 맹점 팩트체크 · 2인 헬스 메이트
           </span>
         </div>
       </div>
