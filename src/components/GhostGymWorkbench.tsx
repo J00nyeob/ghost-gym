@@ -1,0 +1,1408 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import { useCallback, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  Compass,
+  Copy,
+  ExternalLink,
+  Loader2,
+  Lock,
+  MapPin,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+} from "lucide-react";
+import { CAMPUS_PRESETS } from "@/data/campuses";
+import { GhostCharacterStage } from "@/components/GhostCharacterStage";
+import type { ActiveRunnerPoint } from "@/components/GymRouteMap";
+import { LocalApiKeyModal } from "@/components/LocalApiKeyModal";
+import { GHOST_STAGES, getGhostStageByHp } from "@/lib/ghost-stages";
+import {
+  CampusPreset,
+  FITNESS_CATEGORY_META,
+  FitnessCategoryKey,
+  GenRankRegionDataset,
+  GhostSimulationResult,
+  LatLng,
+  ResolvedLocationResult,
+} from "@/lib/types";
+
+const GymRouteMap = dynamic(() => import("@/components/GymRouteMap"), {
+  ssr: false,
+  loading: () => (
+    <div className="w-full h-[360px] sm:h-[420px] rounded-[26px] border border-white/[0.07] bg-[#13161d] flex items-center justify-center text-xs text-[#646e80]">
+      지도를 불러오는 중...
+    </div>
+  ),
+});
+
+interface Props {
+  initialCampus: CampusPreset;
+  initialDataset: GenRankRegionDataset;
+  initialResults: GhostSimulationResult[];
+}
+
+const CATEGORIES: FitnessCategoryKey[] = [
+  "services-fitness-gyms",
+  "services-fitness-pt",
+  "services-fitness-yoga",
+];
+
+// 첫 진입 시 과도한 버튼 나열을 덜어낸 대표 5개 칩
+const FEATURED_SLUGS = [
+  "anam-korea",
+  "sinchon-yonsei",
+  "gwanak-snu",
+  "seongsu-hanyang",
+  "gangnam-yeoksam",
+];
+
+export function GhostGymWorkbench({
+  initialCampus,
+  initialDataset,
+  initialResults,
+}: Props) {
+  // 게이트 흐름: 1(출발지 입력) -> 2(유령 언덕 체험) -> 3(영수증 공개)
+  // 미리 다음 단계를 클릭해 스포일러할 수 없도록 maxUnlockedStage로 엄격히 제어
+  const [stage, setStage] = useState<1 | 2 | 3>(1);
+  const [locationConfirmed, setLocationConfirmed] = useState<boolean>(false);
+  const [walkCompleted, setWalkCompleted] = useState<boolean>(false);
+  const [walkProgress, setWalkProgress] = useState<number>(0);
+
+  const [activeCampusSlug, setActiveCampusSlug] = useState<string | null>(null);
+  const [regionKey, setRegionKey] = useState<string>(initialCampus.regionKey);
+  const [stationCoord, setStationCoord] = useState<LatLng | undefined>(
+    initialCampus.stationCoord
+  );
+  const [stationLabel, setStationLabel] = useState<string | undefined>(
+    initialCampus.subwayStation
+  );
+  const [locationNotice, setLocationNotice] = useState<string | null>(null);
+  const [resolvedMode, setResolvedMode] = useState<string | null>(null);
+
+  const [categoryKey, setCategoryKey] = useState<FitnessCategoryKey>(
+    initialDataset.categoryKey ?? "services-fitness-gyms"
+  );
+  const [dataset, setDataset] = useState<GenRankRegionDataset>(initialDataset);
+  const [results, setResults] = useState<GhostSimulationResult[]>(initialResults);
+  const [origin, setOrigin] = useState<LatLng>(initialCampus.campusCenter);
+  const [originLabel, setOriginLabel] = useState<string>(initialCampus.shortName);
+  const [selectedGymId, setSelectedGymId] = useState<string>(
+    initialResults[0]?.gym.id ?? ""
+  );
+
+  // 검색창 & 조건 접이식 패널
+  const [searchInput, setSearchInput] = useState<string>("");
+  const [resolvingLocation, setResolvingLocation] = useState<boolean>(false);
+  const [showAdvancedOptions, setShowAdvancedOptions] = useState<boolean>(false);
+
+  // 기본 조건 (첫 화면에 노출하지 않고 필요 시에만 변경)
+  const [monthlyFee, setMonthlyFee] = useState<number>(65000);
+  const [months, setMonths] = useState<number>(6);
+  const [weeklyGoal] = useState<number>(4);
+  const [prefersEvening, setPrefersEvening] = useState<boolean>(true);
+  const [rainSensitive, setRainSensitive] = useState<boolean>(true);
+
+  const [activeRunnerPoint, setActiveRunnerPoint] =
+    useState<ActiveRunnerPoint | null>(null);
+
+  const [loading, setLoading] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [copied, setCopied] = useState<boolean>(false);
+
+  const startSectionRef = useRef<HTMLElement | null>(null);
+  const flowTopRef = useRef<HTMLDivElement | null>(null);
+
+  const featuredCampuses = useMemo(
+    () =>
+      FEATURED_SLUGS.map((slug) =>
+        CAMPUS_PRESETS.find((c) => c.slug === slug)
+      ).filter(Boolean) as CampusPreset[],
+    []
+  );
+
+  const scrollToStart = () => {
+    startSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const scrollToFlowTop = () => {
+    flowTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const runSimulation = useCallback(
+    async (params: {
+      nextRegionKey?: string;
+      nextCategory?: FitnessCategoryKey;
+      nextOrigin?: LatLng;
+      nextOriginLabel?: string;
+      nextStationCoord?: LatLng;
+      nextStationLabel?: string;
+      nextMonthlyFee?: number;
+      nextMonths?: number;
+      nextEvening?: boolean;
+      nextRain?: boolean;
+    }) => {
+      const targetRegionKey = params.nextRegionKey ?? regionKey;
+      const targetCategory = params.nextCategory ?? categoryKey;
+      const targetOrigin = params.nextOrigin ?? origin;
+      const targetLabel = params.nextOriginLabel ?? originLabel;
+      const targetStationCoord = params.nextStationCoord ?? stationCoord;
+      const targetStationLabel = params.nextStationLabel ?? stationLabel;
+
+      setLoading(true);
+      setErrorMsg(null);
+
+      try {
+        const res = await fetch("/api/simulate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            regionKey: targetRegionKey,
+            categoryKey: targetCategory,
+            origin: targetOrigin,
+            originLabel: targetLabel,
+            stationCoord: targetStationCoord,
+            stationLabel: targetStationLabel,
+            monthlyFee: params.nextMonthlyFee ?? monthlyFee,
+            months: params.nextMonths ?? months,
+            weeklyGoal,
+            prefersEvening: params.nextEvening ?? prefersEvening,
+            rainSensitive: params.nextRain ?? rainSensitive,
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok || data.error) {
+          setErrorMsg(data.error || "경로 검산에 실패했습니다.");
+          return;
+        }
+        setDataset(data.dataset);
+        setResults(data.results);
+        if (data.results.length > 0) {
+          setSelectedGymId((prev) =>
+            data.results.some((r: GhostSimulationResult) => r.gym.id === prev)
+              ? prev
+              : data.results[0].gym.id
+          );
+        }
+      } catch {
+        setErrorMsg("네트워크 연결이 불안정합니다. 잠시 후 다시 시도해 주세요.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [
+      regionKey,
+      categoryKey,
+      origin,
+      originLabel,
+      stationCoord,
+      stationLabel,
+      monthlyFee,
+      months,
+      weeklyGoal,
+      prefersEvening,
+      rainSensitive,
+    ]
+  );
+
+  const handleSelectCampus = async (next: CampusPreset) => {
+    setActiveCampusSlug(next.slug);
+    setRegionKey(next.regionKey);
+    setOrigin(next.campusCenter);
+    setOriginLabel(next.shortName);
+    setStationCoord(next.stationCoord);
+    setStationLabel(next.subwayStation);
+    setLocationNotice(next.adjacentNotice ?? null);
+    setResolvedMode(`${next.regionLabel} 실측 데이터 연결`);
+    setLocationConfirmed(true);
+    setWalkCompleted(false);
+    setSelectedGymId("");
+    await runSimulation({
+      nextRegionKey: next.regionKey,
+      nextOrigin: next.campusCenter,
+      nextOriginLabel: next.shortName,
+      nextStationCoord: next.stationCoord,
+      nextStationLabel: next.subwayStation,
+    });
+  };
+
+  const handleSearchLocation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = searchInput.trim();
+    if (!q) return;
+
+    setResolvingLocation(true);
+    setErrorMsg(null);
+
+    try {
+      const res = await fetch("/api/resolve-location", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: q }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        setErrorMsg(data.error || "위치를 찾지 못했습니다.");
+        return;
+      }
+
+      const resolved = data as ResolvedLocationResult;
+      setActiveCampusSlug(null);
+      setRegionKey(resolved.regionKey);
+      setOrigin(resolved.origin);
+      setOriginLabel(resolved.originLabel);
+      setStationCoord(resolved.stationCoord);
+      setStationLabel(resolved.stationLabel);
+      setLocationNotice(resolved.notice ?? null);
+      setResolvedMode(
+        resolved.resolvedBy === "gemini+geo"
+          ? `LLM 권역 매칭 · ${resolved.regionLabel}`
+          : `전국 69개 권역 자동 매칭 · ${resolved.regionLabel}`
+      );
+      setLocationConfirmed(true);
+      setWalkCompleted(false);
+      setSelectedGymId("");
+
+      await runSimulation({
+        nextRegionKey: resolved.regionKey,
+        nextOrigin: resolved.origin,
+        nextOriginLabel: resolved.originLabel,
+        nextStationCoord: resolved.stationCoord,
+        nextStationLabel: resolved.stationLabel,
+      });
+    } catch {
+      setErrorMsg("위치 검색 중 오류가 발생했습니다.");
+    } finally {
+      setResolvingLocation(false);
+    }
+  };
+
+  const handleSelectCategory = (nextCat: FitnessCategoryKey) => {
+    const defaultFee = FITNESS_CATEGORY_META[nextCat].defaultFee;
+    setCategoryKey(nextCat);
+    setMonthlyFee(defaultFee);
+    setSelectedGymId("");
+    runSimulation({
+      nextCategory: nextCat,
+      nextMonthlyFee: defaultFee,
+    });
+  };
+
+  const handleMoveOrigin = (coord: LatLng) => {
+    setOrigin(coord);
+    setOriginLabel("지정한 내 출발지");
+    setLocationConfirmed(true);
+    setWalkCompleted(false);
+    runSimulation({
+      nextOrigin: coord,
+      nextOriginLabel: "지정한 내 출발지",
+    });
+  };
+
+  const handleUseGps = () => {
+    if (!navigator.geolocation) {
+      setErrorMsg("브라우저에서 위치 확인을 지원하지 않습니다.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const coord = {
+          lat: Number(pos.coords.latitude.toFixed(5)),
+          lng: Number(pos.coords.longitude.toFixed(5)),
+        };
+        setOrigin(coord);
+        setOriginLabel("내 현재 위치");
+        setLocationConfirmed(true);
+        setWalkCompleted(false);
+        runSimulation({ nextOrigin: coord, nextOriginLabel: "내 현재 위치" });
+      },
+      () =>
+        setErrorMsg(
+          "위치 권한이 거부되었습니다. 검색창에 동네나 역 이름을 입력해 주세요."
+        ),
+      { timeout: 5000 }
+    );
+  };
+
+  const handleEnterWalkStage = () => {
+    if (!results.length) return;
+    if (aiTop) setSelectedGymId(aiTop.gym.id);
+    setWalkCompleted(false);
+    setWalkProgress(0);
+    setStage(2);
+    setTimeout(scrollToFlowTop, 40);
+  };
+
+  const handleUnlockReceipt = () => {
+    if (!walkCompleted) return;
+    setStage(3);
+    setTimeout(scrollToFlowTop, 40);
+  };
+
+  const selectedResult =
+    results.find((r) => r.gym.id === selectedGymId) ?? results[0];
+  const aiTop = results.find((r) => r.gym.rank === 1) ?? results[0];
+  const bestSurvivor = useMemo(() => {
+    if (!results.length) return null;
+    return [...results].sort((a, b) => b.survivalRatePct - a.survivalRatePct)[0];
+  }, [results]);
+
+  const savingsVsAiTop =
+    aiTop && bestSurvivor
+      ? Math.max(0, aiTop.donatedCost - bestSurvivor.donatedCost)
+      : 0;
+
+  const receiptStage = selectedResult
+    ? getGhostStageByHp(selectedResult.willpowerEnd)
+    : GHOST_STAGES[3];
+
+  const handleCopyVerdict = async () => {
+    if (!selectedResult) return;
+    const text = `[3주 뒤 유령회원 검산 영수증]\n${originLabel} 출발 -> AI ${selectedResult.gym.rank}위 "${selectedResult.gym.name}"\n- 등급: ${receiptStage.shortTitle} (생존율 ${selectedResult.survivalRatePct}%)\n- 도보 ${selectedResult.route.distanceM}m (${selectedResult.route.durationMin}분) · 오르막 +${selectedResult.route.elevationGainM}m (최대 ${selectedResult.route.maxGradePct}%)\n- ${months}개월 결제 시 예상 기부금: ${selectedResult.donatedCost.toLocaleString()}원\n출처: GenRank.com (${dataset.week})`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {}
+  };
+
+  const facilityTotal = Math.max(
+    1,
+    dataset.audit.facilityKeywordHits + dataset.audit.terrainKeywordHits
+  );
+  const facilityBarPct = Math.round(
+    (dataset.audit.facilityKeywordHits / facilityTotal) * 100
+  );
+  const terrainBarPct = Math.max(
+    dataset.audit.terrainKeywordHits > 0 ? 8 : 0,
+    Math.round((dataset.audit.terrainKeywordHits / facilityTotal) * 100)
+  );
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#0b0d11] text-[#f5f7fa]">
+      {/* 미니멀 56px 헤더 — 스포일러 방지용으로 1/2/3 클릭 탭 완전 제거 */}
+      <header className="sticky top-0 z-50 border-b border-white/[0.06] bg-[#0b0d11]/82 backdrop-blur-xl">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+          <button
+            type="button"
+            onClick={() => {
+              setStage(1);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            className="flex items-center gap-2.5 cursor-pointer group"
+          >
+            <img
+              src="/images/ghost-lv5.png"
+              alt=""
+              className="w-6 h-6 object-contain"
+            />
+            <span className="text-[15px] font-bold tracking-[-0.02em]">
+              3주 뒤 유령회원
+            </span>
+          </button>
+
+          {/* 체험 진입 시에만 보이는 비클릭 잠금형 진행 인디케이터 */}
+          {stage > 1 && (
+            <div
+              aria-label="진행 단계"
+              className="flex items-center gap-2 text-[11px] font-medium"
+            >
+              <span className="text-[#2ee59d]">1 출발지</span>
+              <span className="text-white/20">→</span>
+              <span
+                className={
+                  stage === 2 ? "text-[#f5f7fa] font-bold" : "text-[#2ee59d]"
+                }
+              >
+                2 언덕 체험
+              </span>
+              <span className="text-white/20">→</span>
+              <span
+                className={
+                  stage === 3
+                    ? "text-[#f5f7fa] font-bold"
+                    : "text-[#646e80] inline-flex items-center gap-1"
+                }
+              >
+                {stage < 3 && <Lock className="w-3 h-3" />}3 영수증
+              </span>
+            </div>
+          )}
+
+          <a
+            href={dataset.genrankRegionUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#646e80] hover:text-[#f5f7fa] transition-colors"
+          >
+            출처: GenRank.com
+            <ExternalLink className="w-3 h-3" />
+          </a>
+        </div>
+      </header>
+
+      <main className="flex-1">
+        {/* ==================== LANDING HOOK (Stage 1일 때만 노출) ==================== */}
+        {stage === 1 && (
+          <>
+            {/* BEAT 1: 애플/토스 감성 미니멀 훅 히어로 */}
+            <section className="relative overflow-hidden border-b border-white/[0.05]">
+              <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-14 pb-20 sm:pt-20 sm:pb-24 flex flex-col items-center text-center">
+                {/* 중앙 플로팅 블렌더 3D 투명 유령 */}
+                <div className="relative w-44 h-44 sm:w-56 sm:h-56 mb-6 flex items-center justify-center">
+                  <div className="absolute inset-4 rounded-full bg-[#ff7a5c]/24 blur-3xl" />
+                  <img
+                    src="/images/ghost-lv5.png"
+                    alt="Lv.5 명예 기부천사 3D 유령"
+                    className="relative w-full h-full object-contain animate-gentle-float drop-shadow-[0_24px_38px_rgba(0,0,0,0.65)]"
+                  />
+                </div>
+
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] text-[11px] font-medium text-[#9aa3b2] mb-5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#2ee59d]" />
+                  <span>GenRank 전국 69개 권역 실측 AI 추천 검산</span>
+                </div>
+
+                <h1 className="text-3xl sm:text-[52px] font-bold tracking-[-0.035em] leading-[1.16] max-w-2xl">
+                  AI가 1위로 뽑은 헬스장,
+                  <br />
+                  <span className="text-[#ff5a36]">등록하면 3주 뒤 유령회원.</span>
+                </h1>
+
+                <p className="mt-4 text-sm sm:text-base text-[#9aa3b2] max-w-lg leading-relaxed">
+                  AI는 기구와 24시만 봅니다. 당신 집 앞 오르막길은 모릅니다.
+                </p>
+
+                <button
+                  type="button"
+                  onClick={scrollToStart}
+                  className="mt-8 px-7 py-4 rounded-full bg-[#f5f7fa] text-[#0b0d11] font-bold text-sm inline-flex items-center gap-2 hover:bg-white transition-all shadow-[0_12px_40px_rgba(245,247,250,0.16)] cursor-pointer"
+                >
+                  내 예상 기부금 확인하기
+                  <ArrowDown className="w-4 h-4" />
+                </button>
+              </div>
+            </section>
+
+            {/* BEAT 2: 스크롤 1번 — 5초 팩트 훅 + 5단계 유령 진화 프리뷰 */}
+            <section className="border-b border-white/[0.05] bg-[#0e1117]/60">
+              <div className="max-w-5xl mx-auto px-4 sm:px-6 py-16 sm:py-20 space-y-12">
+                {/* 5초 팩트 대비 */}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+                  <div className="md:col-span-5 space-y-2.5">
+                    <div className="text-xs font-medium text-[#ff5a36]">
+                      실제 AI 추천 답변 팩트체크
+                    </div>
+                    <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.025em] leading-snug">
+                      AI는 왜 우리 집 언덕을
+                      <br />한 번도 말하지 않을까?
+                    </h2>
+                    <p className="text-xs sm:text-sm text-[#9aa3b2] leading-relaxed">
+                      GenRank에 수집된 AI {dataset.audit.modelCount}개 모델의 실제
+                      추천 답변을 분석해 봤습니다.
+                    </p>
+                  </div>
+
+                  <div className="md:col-span-7 grid grid-cols-2 gap-3.5">
+                    <div className="bg-[#13161d] border border-white/[0.07] rounded-3xl p-6">
+                      <div className="text-xs text-[#9aa3b2]">
+                        시설 · 24시 · 가격 언급
+                      </div>
+                      <div className="mt-2 text-4xl sm:text-5xl font-bold tabular-nums tracking-tight text-[#f5f7fa]">
+                        {dataset.audit.facilityKeywordHits}
+                        <span className="text-base font-medium text-[#646e80] ml-1">
+                          회
+                        </span>
+                      </div>
+                    </div>
+                    <div className="bg-[#13161d] border border-[#ff5a36]/25 rounded-3xl p-6">
+                      <div className="text-xs text-[#ff9b85]">
+                        언덕 · 경사 · 우회 언급
+                      </div>
+                      <div className="mt-2 text-4xl sm:text-5xl font-bold tabular-nums tracking-tight text-[#ff5a36]">
+                        {dataset.audit.terrainKeywordHits}
+                        <span className="text-base font-medium text-[#ff8b73] ml-1">
+                          회
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 5단계 유령 진화 라인업 (호기심 유발) */}
+                <div className="space-y-4">
+                  <div className="flex items-end justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-medium text-[#9aa3b2]">
+                        출석 영혼 상태 5단계
+                      </div>
+                      <h3 className="mt-1 text-lg sm:text-xl font-bold tracking-tight">
+                        내 동선에서는 몇 단계 유령이 될까?
+                      </h3>
+                    </div>
+                    <span className="hidden sm:inline text-xs text-[#646e80]">
+                      실제 도보 거리 · DEM 언덕 경사 기반
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                    {GHOST_STAGES.map((s) => (
+                      <div
+                        key={s.level}
+                        className="bg-[#13161d] border border-white/[0.06] rounded-3xl p-4 flex flex-col items-center text-center"
+                      >
+                        <div className="relative w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center">
+                          <div
+                            className="absolute inset-2 rounded-full blur-xl opacity-70"
+                            style={{ backgroundColor: s.glow }}
+                          />
+                          <img
+                            src={s.imageSrc}
+                            alt={s.shortTitle}
+                            className="relative w-full h-full object-contain"
+                          />
+                        </div>
+                        <div
+                          className="mt-2 text-[11px] font-bold"
+                          style={{ color: s.accent }}
+                        >
+                          Lv.{s.level}
+                        </div>
+                        <div className="text-xs font-semibold text-[#f5f7fa] mt-0.5">
+                          {s.title}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </section>
+          </>
+        )}
+
+        {/* ==================== GATED INTERACTIVE WORKFLOW ==================== */}
+        <div
+          ref={flowTopRef}
+          className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-12 sm:py-16"
+        >
+          {errorMsg && (
+            <div className="mb-6 px-4 py-3 rounded-2xl bg-[#ff5a36]/10 border border-[#ff5a36]/25 text-xs text-[#ff9b85] flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-[#ff5a36]" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {/* ==================== GATE 1: 출발지 딱 하나만 묻기 ==================== */}
+          {stage === 1 && (
+            <section ref={startSectionRef} id="start-check" className="space-y-6">
+              <div className="max-w-2xl space-y-2">
+                <div className="text-xs font-medium text-[#2ee59d]">
+                  STEP 1 · 출발지 지정
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.025em]">
+                  어디서 헬스장에 갈 건가요?
+                </h2>
+                <p className="text-xs sm:text-sm text-[#9aa3b2]">
+                  사는 동네, 지하철역, 대학 이름을 입력하면 AI 추천 지점까지의
+                  실제 언덕 경로를 불러옵니다.
+                </p>
+              </div>
+
+              {/* 심플 검색바 + 대표 5개 칩 */}
+              <div className="space-y-3">
+                <form
+                  onSubmit={handleSearchLocation}
+                  className="flex items-center gap-2 bg-[#13161d] border border-white/[0.12] focus-within:border-white/35 rounded-full p-1.5 pl-4 shadow-xl transition-colors"
+                >
+                  <Search className="w-4 h-4 text-[#646e80] shrink-0" />
+                  <input
+                    type="text"
+                    value={searchInput}
+                    onChange={(e) => setSearchInput(e.target.value)}
+                    placeholder="예: 고려대 안암, 보문역, 성수동, 판교역, 부산 서면"
+                    className="flex-1 bg-transparent text-xs sm:text-sm text-[#f5f7fa] placeholder:text-[#646e80] focus:outline-none py-2.5"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleUseGps}
+                    title="내 현재 위치"
+                    className="p-2 rounded-full text-[#9aa3b2] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  >
+                    <Compass className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={resolvingLocation || !searchInput.trim()}
+                    className="px-4 py-2.5 rounded-full bg-[#f5f7fa] text-[#0b0d11] text-xs font-bold hover:bg-white disabled:opacity-40 transition-colors inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    {resolvingLocation ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    위치 찾기
+                  </button>
+                </form>
+
+                {/* 대표 5개만 깔끔하게 */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] text-[#646e80] mr-1">
+                    빠른 선택
+                  </span>
+                  {featuredCampuses.map((c) => {
+                    const active = activeCampusSlug === c.slug;
+                    return (
+                      <button
+                        key={c.slug}
+                        type="button"
+                        onClick={() => handleSelectCampus(c)}
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer border ${
+                          active
+                            ? "bg-[#f5f7fa] text-[#0b0d11] border-[#f5f7fa] font-semibold"
+                            : "bg-white/[0.03] text-[#9aa3b2] border-white/[0.07] hover:text-white hover:bg-white/[0.07]"
+                        }`}
+                      >
+                        {c.shortName}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* 자동 매칭 / 인접 권역 투명 안내 */}
+                {(locationNotice || resolvedMode) && (
+                  <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 rounded-2xl bg-white/[0.03] border border-white/[0.07] text-xs text-[#9aa3b2]">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-[#2ee59d]">
+                      <MapPin className="w-3.5 h-3.5" />
+                      {originLabel}
+                    </span>
+                    {resolvedMode && (
+                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/[0.06] text-[#cfd6e3]">
+                        {resolvedMode}
+                      </span>
+                    )}
+                    {locationNotice && (
+                      <span className="text-[#9aa3b2] leading-snug">
+                        {locationNotice}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* 스포일러 없는 깔끔한 출발지 확인 지도 */}
+              <GymRouteMap
+                origin={origin}
+                originLabel={originLabel}
+                stationCoord={stationCoord}
+                stationLabel={stationLabel}
+                results={results}
+                selectedGymId={selectedResult?.gym.id ?? ""}
+                onMoveOrigin={handleMoveOrigin}
+                hideSurvivalSpoiler
+                heightClass="h-[340px] sm:h-[420px]"
+              />
+
+              {/* 하단: 접이식 세부 조건 토글 + 단 하나의 게이트 CTA */}
+              <div className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedOptions((v) => !v)}
+                    className="inline-flex items-center gap-2 text-xs font-medium text-[#9aa3b2] hover:text-white transition-colors cursor-pointer self-start"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>
+                      기본 조건: {FITNESS_CATEGORY_META[categoryKey].shortLabel} ·{" "}
+                      {months}개월 · 월 {(monthlyFee / 10000).toFixed(1)}만 원
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform ${
+                        showAdvancedOptions ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={loading || !results.length}
+                    onClick={handleEnterWalkStage}
+                    className="px-7 py-4 rounded-2xl bg-[#f5f7fa] text-[#0b0d11] font-bold text-sm inline-flex items-center justify-center gap-2 hover:bg-white transition-all disabled:opacity-45 cursor-pointer shadow-lg"
+                  >
+                    {loading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        실제 고도·도보 경로 계산 중...
+                      </>
+                    ) : (
+                      <>
+                        {locationConfirmed ? `${originLabel}에서 ` : ""}유령과
+                        함께 언덕 걸어보기
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* 필요할 때만 펼쳐지는 세부 조건 패널 */}
+                {showAdvancedOptions && (
+                  <div className="bg-[#13161d] border border-white/[0.07] rounded-3xl p-5 grid grid-cols-1 md:grid-cols-3 gap-5">
+                    <div className="space-y-2">
+                      <div className="text-xs font-medium text-[#9aa3b2]">종목</div>
+                      <div className="grid grid-cols-3 gap-1 bg-[#0b0d11] p-1 rounded-xl border border-white/[0.06]">
+                        {CATEGORIES.map((cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => handleSelectCategory(cat)}
+                            className={`py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
+                              categoryKey === cat
+                                ? "bg-[#f5f7fa] text-[#0b0d11]"
+                                : "text-[#9aa3b2]"
+                            }`}
+                          >
+                            {FITNESS_CATEGORY_META[cat].shortLabel}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-[#9aa3b2]">월 회비 · 기간</span>
+                        <span className="font-semibold tabular-nums">
+                          {(monthlyFee / 10000).toFixed(1)}만 × {months}개월
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={30000}
+                        max={350000}
+                        step={5000}
+                        value={monthlyFee}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setMonthlyFee(v);
+                          runSimulation({ nextMonthlyFee: v });
+                        }}
+                        className="w-full lifestyle-slider"
+                      />
+                      <div className="flex gap-1.5 pt-1">
+                        {[1, 3, 6, 12].map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => {
+                              setMonths(m);
+                              runSimulation({ nextMonths: m });
+                            }}
+                            className={`flex-1 py-1 text-[11px] font-semibold rounded-lg border cursor-pointer ${
+                              months === m
+                                ? "bg-white/[0.12] text-white border-white/25"
+                                : "bg-[#0b0d11] text-[#646e80] border-white/[0.06]"
+                            }`}
+                          >
+                            {m}개월
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="text-xs font-medium text-[#9aa3b2]">
+                        운동 성향
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = !prefersEvening;
+                            setPrefersEvening(next);
+                            runSimulation({ nextEvening: next });
+                          }}
+                          className={`px-3 py-1.5 rounded-full text-xs border cursor-pointer ${
+                            prefersEvening
+                              ? "bg-white/[0.1] text-white border-white/20"
+                              : "bg-[#0b0d11] text-[#646e80] border-white/[0.06]"
+                          }`}
+                        >
+                          {prefersEvening ? "✓ " : ""}야간 운동
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = !rainSensitive;
+                            setRainSensitive(next);
+                            runSimulation({ nextRain: next });
+                          }}
+                          className={`px-3 py-1.5 rounded-full text-xs border cursor-pointer ${
+                            rainSensitive
+                              ? "bg-white/[0.1] text-white border-white/20"
+                              : "bg-[#0b0d11] text-[#646e80] border-white/[0.06]"
+                          }`}
+                        >
+                          {rainSensitive ? "✓ " : ""}우천 시 휴식
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* ==================== GATE 2: 지도 위 실시간 5단계 유령 체험 ==================== */}
+          {stage === 2 && selectedResult && (
+            <section className="space-y-5">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <div className="text-xs font-medium text-[#2ee59d]">
+                    STEP 2 · 실제 도로 & 언덕 체험
+                  </div>
+                  <h2 className="mt-1 text-2xl sm:text-3xl font-bold tracking-[-0.025em]">
+                    {originLabel} → {selectedResult.gym.name}
+                  </h2>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setStage(1)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.04] border border-white/[0.08] text-xs font-medium text-[#cfd6e3] hover:text-white cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  출발지 다시 고르기
+                </button>
+              </div>
+
+              {/* 후보 지점 전환 필 */}
+              <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                {results.map((r) => {
+                  const active = r.gym.id === selectedResult.gym.id;
+                  return (
+                    <button
+                      key={r.gym.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedGymId(r.gym.id);
+                        setWalkCompleted(false);
+                        setWalkProgress(0);
+                      }}
+                      className={`shrink-0 px-3.5 py-2 rounded-full text-xs font-semibold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                        active
+                          ? "bg-[#f5f7fa] text-[#0b0d11] border-[#f5f7fa]"
+                          : "bg-[#13161d] text-[#cfd6e3] border-white/[0.08] hover:border-white/20"
+                      }`}
+                    >
+                      <span className="opacity-65">AI #{r.gym.rank}</span>
+                      <span>{r.gym.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* 상단 주인공: 지도 위를 직접 걸으며 Lv.1 -> Lv.5 지쳐가는 실시간 3D 유령 */}
+              <GymRouteMap
+                origin={origin}
+                originLabel={originLabel}
+                stationCoord={stationCoord}
+                stationLabel={stationLabel}
+                results={results}
+                selectedGymId={selectedResult.gym.id}
+                onSelectGym={(id) => {
+                  setSelectedGymId(id);
+                  setWalkCompleted(false);
+                  setWalkProgress(0);
+                }}
+                activeRunnerPoint={activeRunnerPoint}
+                compact
+                heightClass="h-[310px] sm:h-[370px]"
+              />
+
+              {/* 하단 동기화: 블렌더 3D 유령 클로즈업 + 고도 단면 스크러버 */}
+              <GhostCharacterStage
+                result={selectedResult}
+                originLabel={originLabel}
+                onActivePointChange={setActiveRunnerPoint}
+                onWalkProgress={setWalkProgress}
+                onWalkComplete={() => setWalkCompleted(true)}
+              />
+
+              {/* 게이트 3 해금 CTA — 도착 전엔 잠금, 도착 순간 열림! */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 pt-2">
+                <p className="text-xs text-[#9aa3b2]">
+                  {walkCompleted
+                    ? "도착 완료! 이제 예상 기부금 영수증과 AI 맹점 리포트를 확인할 수 있습니다."
+                    : "유령이 헬스장까지 걸어가는 동안 의지력 변화를 확인해 보세요. (슬라이더로 직접 탐색 가능)"}
+                </p>
+
+                <button
+                  type="button"
+                  disabled={!walkCompleted}
+                  onClick={handleUnlockReceipt}
+                  className={`px-7 py-4 rounded-2xl font-bold text-sm inline-flex items-center justify-center gap-2 transition-all ${
+                    walkCompleted
+                      ? "bg-[#f5f7fa] text-[#0b0d11] hover:bg-white cursor-pointer shadow-[0_10px_30px_rgba(245,247,250,0.2)]"
+                      : "bg-white/[0.05] text-[#646e80] border border-white/[0.07] cursor-not-allowed"
+                  }`}
+                >
+                  {walkCompleted ? (
+                    <>
+                      내 기부금 영수증 열어보기
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-3.5 h-3.5" />
+                      유령 걷기 진행 중 ({Math.round(walkProgress * 100)}%)
+                    </>
+                  )}
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* ==================== GATE 3: 최종 유령 영수증 & 반전 대안 & AI 맹점 ==================== */}
+          {stage === 3 && selectedResult && aiTop && bestSurvivor && (
+            <section className="space-y-6">
+              {/* 상단 반전 요약 + 이전 단계 복귀 */}
+              <div className="bg-[#13161d] border border-white/[0.08] rounded-[28px] p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-[#2ee59d]">
+                    STEP 3 · 최종 검산 결과 ({originLabel})
+                  </div>
+                  {aiTop.gym.id === bestSurvivor.gym.id ? (
+                    <h2 className="text-xl sm:text-2xl font-bold tracking-[-0.02em] leading-snug">
+                      이 위치에서는 AI 1위{" "}
+                      <span className="text-[#2ee59d]">{aiTop.gym.name}</span>이
+                      동선까지 가장 유리합니다.
+                    </h2>
+                  ) : (
+                    <h2 className="text-xl sm:text-2xl font-bold tracking-[-0.02em] leading-snug">
+                      AI 1위{" "}
+                      <span className="text-[#ff5a36]">{aiTop.gym.name}</span>{" "}
+                      등록하면{" "}
+                      <span className="text-[#ff5a36] tabular-nums">
+                        {aiTop.donatedCost.toLocaleString()}원 기부
+                      </span>
+                      <br className="hidden sm:block" />— 대신 AI{" "}
+                      {bestSurvivor.gym.rank}위{" "}
+                      <span className="text-[#2ee59d]">
+                        {bestSurvivor.gym.name}
+                      </span>
+                      은{" "}
+                      <span className="text-[#2ee59d] tabular-nums">
+                        {savingsVsAiTop.toLocaleString()}원
+                      </span>{" "}
+                      아낍니다.
+                    </h2>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {aiTop.gym.id !== bestSurvivor.gym.id && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedGymId(bestSurvivor.gym.id)}
+                      className="px-4 py-2.5 rounded-full bg-[#f5f7fa] text-[#0b0d11] text-xs font-bold hover:bg-white cursor-pointer"
+                    >
+                      생존 1위 영수증 보기
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWalkCompleted(false);
+                      setStage(2);
+                    }}
+                    className="px-4 py-2.5 rounded-full bg-white/[0.05] text-[#cfd6e3] border border-white/[0.09] text-xs font-semibold hover:text-white cursor-pointer"
+                  >
+                    언덕 다시 걷기
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStage(1)}
+                    className="px-4 py-2.5 rounded-full bg-white/[0.03] text-[#9aa3b2] border border-white/[0.07] text-xs font-medium hover:text-white cursor-pointer"
+                  >
+                    다른 주소 검산
+                  </button>
+                </div>
+              </div>
+
+              {/* 2단 Bento: 좌 3D 유령 영수증 / 우 AI 맹점 팩트체크 */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                {/* 좌 6칸: 공유하고 싶은 블렌더 3D 유령 영수증 카드 */}
+                <div className="lg:col-span-6 bg-[#13161d] border border-white/[0.08] rounded-[28px] p-6 flex flex-col justify-between gap-6">
+                  <div className="space-y-5">
+                    <div className="flex items-center gap-4 pb-5 border-b border-dashed border-white/[0.12]">
+                      <div className="relative w-20 h-20 flex items-center justify-center shrink-0">
+                        <div
+                          className="absolute inset-1 rounded-full blur-xl opacity-80"
+                          style={{ backgroundColor: receiptStage.glow }}
+                        />
+                        <img
+                          src={receiptStage.imageSrc}
+                          alt={receiptStage.shortTitle}
+                          className="relative w-full h-full object-contain"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11px] text-[#646e80]">
+                          AI #{selectedResult.gym.rank} · {selectedResult.gym.regionLabel}
+                        </div>
+                        <div className="text-lg font-bold tracking-tight truncate">
+                          {selectedResult.gym.name}
+                        </div>
+                        <span
+                          className="mt-1 inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold"
+                          style={{
+                            backgroundColor: `${receiptStage.accent}1f`,
+                            color: receiptStage.accent,
+                          }}
+                        >
+                          {receiptStage.shortTitle} · 생존율{" "}
+                          {selectedResult.survivalRatePct}%
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* 인라인 기간 퀵 토글 */}
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-[#9aa3b2]">등록 기간 기준</span>
+                      <div className="flex gap-1">
+                        {[1, 3, 6, 12].map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => {
+                              setMonths(m);
+                              runSimulation({ nextMonths: m });
+                            }}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-colors ${
+                              months === m
+                                ? "bg-[#f5f7fa] text-[#0b0d11]"
+                                : "bg-white/[0.04] text-[#9aa3b2] hover:text-white"
+                            }`}
+                          >
+                            {m}개월
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5 text-xs">
+                      <div className="flex justify-between">
+                        <span className="text-[#9aa3b2]">
+                          총 결제 예정 ({months}개월)
+                        </span>
+                        <span className="font-semibold tabular-nums">
+                          {selectedResult.totalMembershipCost.toLocaleString()}원
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-[#9aa3b2]">예상 이탈 시점</span>
+                        <span className="font-semibold text-white">
+                          {selectedResult.quitWeek
+                            ? `등록 ${selectedResult.quitWeek}주차`
+                            : "완주 가능"}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-[#9aa3b2]">실제 1회 출석 단가</span>
+                        <span className="font-semibold tabular-nums text-white">
+                          {selectedResult.costPerActualVisit.toLocaleString()}원{" "}
+                          <span className="text-[#646e80] font-normal">
+                            ({selectedResult.expectedVisits}/
+                            {selectedResult.plannedVisits}회)
+                          </span>
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="pt-4 border-t border-dashed border-white/[0.1] space-y-2">
+                      {selectedResult.penalties.map((p) => (
+                        <div
+                          key={p.label}
+                          className="flex items-center justify-between text-xs"
+                        >
+                          <div className="min-w-0 pr-2">
+                            <span className="text-[#cfd6e3] font-medium">
+                              {p.label}
+                            </span>
+                            <span className="ml-2 text-[#646e80]">{p.detail}</span>
+                          </div>
+                          <span className="font-semibold tabular-nums text-[#ff5a36] shrink-0">
+                            -{p.hpDrop} HP
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="pt-5 border-t border-white/[0.08] flex items-baseline justify-between">
+                      <span className="text-xs font-medium text-[#9aa3b2]">
+                        예상 미출석 기부금
+                      </span>
+                      <span className="text-3xl font-bold tabular-nums tracking-tight text-[#ff5a36]">
+                        {selectedResult.donatedCost.toLocaleString()}
+                        <span className="text-sm font-medium ml-0.5">원</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <a
+                      href={`https://map.naver.com/p/search/${encodeURIComponent(
+                        `${selectedResult.gym.regionLabel} ${selectedResult.gym.name}`
+                      )}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="py-3 px-4 rounded-2xl bg-[#f5f7fa] text-[#0b0d11] font-bold text-xs inline-flex items-center justify-center gap-1.5 hover:bg-white transition-colors"
+                    >
+                      <MapPin className="w-3.5 h-3.5" />
+                      네이버 지도 길찾기
+                    </a>
+                    <button
+                      type="button"
+                      onClick={handleCopyVerdict}
+                      className="py-3 px-4 rounded-2xl bg-white/[0.05] text-white border border-white/[0.09] font-semibold text-xs inline-flex items-center justify-center gap-1.5 hover:bg-white/[0.09] transition-colors cursor-pointer"
+                    >
+                      {copied ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-[#2ee59d]" />
+                          영수증 복사됨
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          결과 텍스트 복사
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* 우 6칸: AI 맹점 팩트체크 */}
+                <div className="lg:col-span-6 bg-[#13161d] border border-white/[0.08] rounded-[28px] p-6 flex flex-col justify-between gap-6">
+                  <div className="space-y-5">
+                    <div className="flex items-start justify-between gap-2 pb-4 border-b border-white/[0.07]">
+                      <div>
+                        <div className="text-[11px] font-medium text-[#ff5a36]">
+                          AI 맹점 팩트체크
+                        </div>
+                        <h3 className="mt-0.5 text-lg font-bold tracking-tight">
+                          AI {dataset.audit.modelCount}개 모델 답변에서 빠진 것
+                        </h3>
+                      </div>
+                      <span className="text-[11px] text-[#646e80] tabular-nums">
+                        {dataset.week}
+                      </span>
+                    </div>
+
+                    <div className="space-y-3.5">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-[#cfd6e3] font-medium">
+                            시설 · 24시 · 기구 · 가격 언급
+                          </span>
+                          <span className="font-bold tabular-nums text-white">
+                            {dataset.audit.facilityKeywordHits}회
+                          </span>
+                        </div>
+                        <div className="h-2.5 w-full bg-white/[0.05] rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-[#f5f7fa] rounded-full"
+                            style={{ width: `${facilityBarPct}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-[#ff9b85] font-medium">
+                            언덕 · 경사도 · 귀가 동선 우회 언급
+                          </span>
+                          <span className="font-bold tabular-nums text-[#ff5a36]">
+                            {dataset.audit.terrainKeywordHits}회
+                          </span>
+                        </div>
+                        <div className="h-2.5 w-full bg-[#ff5a36]/12 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-[#ff5a36] rounded-full"
+                            style={{ width: `${terrainBarPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] text-[#9aa3b2]">
+                        <span>{selectedResult.gym.name}에 대한 AI 실제 추천 문장</span>
+                        {selectedResult.gym.mentions4w ? (
+                          <span className="text-[#2ee59d] font-medium tabular-nums">
+                            4주간 {selectedResult.gym.mentions4w}/
+                            {selectedResult.gym.trials4w || 24}회 언급
+                          </span>
+                        ) : null}
+                      </div>
+                      <blockquote className="text-xs leading-relaxed text-[#cfd6e3] bg-[#0b0d11] border border-white/[0.06] rounded-2xl p-4">
+                        &ldquo;{selectedResult.gym.aiReason}&rdquo;
+                      </blockquote>
+                    </div>
+
+                    {dataset.audit.topCitations.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="text-[11px] text-[#9aa3b2]">
+                          AI가 인용한 출처 (디렉토리·블로그 비중{" "}
+                          <strong className="text-white">
+                            {dataset.audit.directoryOrBlogRatioPct}%
+                          </strong>
+                          )
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {dataset.audit.topCitations.map((c) => (
+                            <span
+                              key={c.domain}
+                              className="px-2.5 py-1 text-[11px] bg-[#0b0d11] border border-white/[0.07] rounded-full text-[#9aa3b2]"
+                            >
+                              {c.domain}{" "}
+                              <span className="text-[#646e80]">{c.count}</span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between pt-4 border-t border-white/[0.07] text-xs">
+                    <span className="text-[#646e80]">출처: GenRank.com</span>
+                    <div className="flex items-center gap-4">
+                      <Link
+                        href={`/gym/${encodeURIComponent(selectedResult.gym.id)}`}
+                        className="font-medium text-[#9aa3b2] hover:text-white transition-colors"
+                      >
+                        지점 상세 URL
+                      </Link>
+                      <a
+                        href={selectedResult.gym.genrankUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold text-[#f5f7fa] hover:text-[#2ee59d] transition-colors"
+                      >
+                        GenRank 원천 순위
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 전체 후보 비교 리스트 */}
+              <div className="bg-[#13161d] border border-white/[0.08] rounded-[28px] overflow-hidden">
+                <div className="px-6 py-4 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold">
+                    {dataset.regionLabel} AI 추천 전체 비교
+                  </h3>
+                  <span className="text-[11px] text-[#646e80]">
+                    질문: {dataset.questionText}
+                  </span>
+                </div>
+                <div className="divide-y divide-white/[0.05]">
+                  {results.map((r) => {
+                    const active = r.gym.id === selectedResult.gym.id;
+                    const rowStage = getGhostStageByHp(r.willpowerEnd);
+                    return (
+                      <button
+                        key={r.gym.id}
+                        type="button"
+                        onClick={() => setSelectedGymId(r.gym.id)}
+                        className={`w-full px-6 py-4 flex items-center justify-between gap-4 text-left transition-colors cursor-pointer ${
+                          active ? "bg-white/[0.05]" : "hover:bg-white/[0.025]"
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <img
+                            src={rowStage.imageSrc}
+                            alt={rowStage.shortTitle}
+                            className="w-9 h-9 object-contain shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-semibold tabular-nums text-[#646e80]">
+                                AI #{r.gym.rank}
+                              </span>
+                              <span className="text-sm font-bold truncate">
+                                {r.gym.name}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-xs text-[#9aa3b2]">
+                              도보 {r.route.distanceM}m ({r.route.durationMin}분) ·
+                              오르막 +{r.route.elevationGainM}m · 최대{" "}
+                              {r.route.maxGradePct}%
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0 space-y-0.5">
+                          <div
+                            className="text-xs font-bold"
+                            style={{ color: rowStage.accent }}
+                          >
+                            {rowStage.shortTitle}
+                          </div>
+                          <div className="text-[11px] tabular-nums text-[#646e80]">
+                            기부 {r.donatedCost.toLocaleString()}원
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
+      </main>
+
+      {/* 미니멀 푸터 (로컬 API 키 설정은 푸터 구석으로 숨김) */}
+      <footer className="border-t border-white/[0.06] bg-[#0b0d11] py-8 mt-8">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 space-y-5">
+          <div className="flex flex-wrap gap-1.5 text-[11px]">
+            {CAMPUS_PRESETS.map((c) => (
+              <Link
+                key={c.slug}
+                href={`/campus/${c.slug}`}
+                className="px-3 py-1.5 rounded-full bg-white/[0.03] border border-white/[0.06] text-[#9aa3b2] hover:text-white hover:border-white/20 transition-colors"
+              >
+                {c.shortName}
+              </Link>
+            ))}
+          </div>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-[11px] text-[#646e80]">
+            <div>
+              <strong className="text-[#cfd6e3] font-semibold">
+                출처: GenRank.com
+              </strong>{" "}
+              (측정 {dataset.week}) · 도보 경로 OSRM · 지형 고도 Open-Meteo DEM ·
+              AI 추천 순위는 생성형 AI 응답 언급 기준이며 시설 공식 평가가 아닙니다.
+            </div>
+            <div className="shrink-0">
+              <LocalApiKeyModal
+                onKeySaved={(naverSaved) => {
+                  if (naverSaved) window.location.reload();
+                  else runSimulation({});
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}

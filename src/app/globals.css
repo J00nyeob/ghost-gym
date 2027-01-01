@@ -1,0 +1,103 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+:root {
+  --bg-canvas: #0b0d11;
+  --bg-surface: #13161d;
+  --bg-elevated: #1a1f29;
+  --line-hairline: rgba(255, 255, 255, 0.07);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --ink-primary: #f5f7fa;
+  --ink-secondary: #9aa3b2;
+  --ink-tertiary: #646e80;
+  --mint: #2ee59d;
+  --coral: #ff5a36;
+  --amber: #ffb547;
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family:
+    "Pretendard Variable",
+    Pretendard,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Apple SD Gothic Neo",
+    "Noto Sans KR",
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  word-break: keep-all;
+}
+
+/* 스크롤바 최소화 (Toss / CatchTable 횡스크롤 필) */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* 다크 매트 트랙 지도 스타일 (워터마크 없는 한글 OSM + 네이버 지도 지원) */
+.leaflet-container {
+  font-family: inherit;
+  background: #0e1117;
+}
+
+.dark-osm-tiles .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(86%) contrast(92%) saturate(30%);
+}
+
+.naver-map-dark canvas,
+.naver-map-dark img[src*="map.pstatic.net"] {
+  filter: invert(92%) hue-rotate(180deg) brightness(90%) contrast(94%) saturate(58%);
+}
+
+.leaflet-control-attribution {
+  background: rgba(11, 13, 17, 0.7) !important;
+  color: #646e80 !important;
+  font-size: 10px !important;
+  border-top-left-radius: 8px;
+}
+.leaflet-control-attribution a {
+  color: #8c96a8 !important;
+}
+
+/* 세련된 레인지 슬라이더 (Apple / Oura 톤) */
+input[type="range"].lifestyle-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.11);
+  outline: none;
+}
+
+input[type="range"].lifestyle-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #f5f7fa;
+  border: 2px solid #0b0d11;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+input[type="range"].lifestyle-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+@keyframes gentleFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-5px); }
+}
+
+.animate-gentle-float {
+  animation: gentleFloat 2.8s ease-in-out infinite;
+}
