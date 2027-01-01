@@ -120,7 +120,7 @@ export interface WalkRouteMetrics {
   detourFromStationM: number;
   profile: ElevationPoint[];
   routeCoords: [number, number][]; // [lat, lng]
-  routeSource: "osrm" | "naver" | "estimated";
+  routeSource: "tmap" | "osrm" | "naver" | "estimated";
   elevationSource: "open-meteo" | "estimated";
 }
 

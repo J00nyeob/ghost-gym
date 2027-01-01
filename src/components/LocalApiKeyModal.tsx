@@ -24,10 +24,12 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
   const [hasNaverSecret, setHasNaverSecret] = useState(false);
   const [hasNaverSearch, setHasNaverSearch] = useState(false);
   const [hasKakaoKey, setHasKakaoKey] = useState(false);
+  const [hasTmapKey, setHasTmapKey] = useState(false);
   const [hasGeminiKey, setHasGeminiKey] = useState(false);
   const [masked, setMasked] = useState<string | null>(null);
 
   const [apiKey, setApiKey] = useState("");
+  const [tmapKey, setTmapKey] = useState("");
   const [naverSearchId, setNaverSearchId] = useState("");
   const [naverSearchSecret, setNaverSearchSecret] = useState("");
   const [kakaoKey, setKakaoKey] = useState("");
@@ -50,6 +52,7 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
         setHasNaverSecret(Boolean(data.hasNaverDirectionsSecret));
         setHasNaverSearch(Boolean(data.hasNaverSearchKey));
         setHasKakaoKey(Boolean(data.hasKakaoKey));
+        setHasTmapKey(Boolean(data.hasTmapKey));
         setHasGeminiKey(Boolean(data.hasGeminiKey));
         setMasked(data.masked ?? null);
         if (!data.hasKey) setOpen(true);
@@ -62,6 +65,7 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
 
   const hasAnyInput = Boolean(
     apiKey.trim() ||
+      tmapKey.trim() ||
       naverSearchId.trim() ||
       naverSearchSecret.trim() ||
       kakaoKey.trim() ||
@@ -81,6 +85,7 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           apiKey: apiKey.trim() || undefined,
+          tmapAppKey: tmapKey.trim() || undefined,
           naverSearchClientId: naverSearchId.trim() || undefined,
           naverSearchClientSecret: naverSearchSecret.trim() || undefined,
           kakaoRestApiKey: kakaoKey.trim() || undefined,
@@ -107,6 +112,10 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
       if (kakaoKey.trim()) {
         setHasKakaoKey(true);
         setKakaoKey("");
+      }
+      if (tmapKey.trim()) {
+        setHasTmapKey(true);
+        setTmapKey("");
       }
       if (naverId.trim()) {
         setHasNaverKey(true);
@@ -195,6 +204,26 @@ export function LocalApiKeyModal({ onKeySaved }: Props) {
                     {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+              </div>
+
+              {/* TMAP POI & 보행자 길찾기 */}
+              <div className="pt-3 border-t border-white/[0.06] space-y-1.5">
+                <label className="flex items-center justify-between text-xs font-medium">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Search className="w-3.5 h-3.5 text-[#60a5fa]" />
+                    TMAP App Key (전국 헬스장 검색 + 보행자 길찾기)
+                  </span>
+                  {hasTmapKey && (
+                    <span className="text-[11px] text-[#2ee59d]">연결됨</span>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  value={tmapKey}
+                  onChange={(e) => setTmapKey(e.target.value)}
+                  placeholder="SK Open API TMAP App Key"
+                  className="w-full px-3.5 py-2.5 text-xs bg-[#0b0d11] border border-white/[0.09] rounded-xl text-white placeholder:text-[#5b6475] focus:outline-none focus:border-white/30"
+                />
               </div>
 
               {/* 네이버 지역 검색 API */}

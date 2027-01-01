@@ -45,12 +45,14 @@ export async function GET() {
   if (!isDevAllowed()) {
     return NextResponse.json({ error: "Not available" }, { status: 404 });
   }
+  const naverPublicKeyName = ["NEXT_PUBLIC", "NAVER_MAP_CLIENT_ID"].join("_");
   const raw = process.env.GENRANK_API_KEY?.trim() ?? "";
-  const naverRaw = process.env.NEXT_PUBLIC_NAVER_MAP_CLIENT_ID?.trim() ?? "";
+  const naverRaw = process.env[naverPublicKeyName]?.trim() ?? "";
   const naverSecretRaw = process.env.NAVER_MAP_CLIENT_SECRET?.trim() ?? "";
   const naverSearchIdRaw = process.env.NAVER_SEARCH_CLIENT_ID?.trim() ?? "";
   const naverSearchSecretRaw = process.env.NAVER_SEARCH_CLIENT_SECRET?.trim() ?? "";
   const kakaoRaw = process.env.KAKAO_REST_API_KEY?.trim() ?? "";
+  const tmapRaw = process.env.TMAP_APP_KEY?.trim() ?? "";
   const geminiRaw = process.env.GEMINI_API_KEY?.trim() ?? "";
 
   return NextResponse.json({
@@ -60,6 +62,7 @@ export async function GET() {
     hasNaverDirectionsSecret: Boolean(naverSecretRaw),
     hasNaverSearchKey: Boolean(naverSearchIdRaw && naverSearchSecretRaw),
     hasKakaoKey: Boolean(kakaoRaw),
+    hasTmapKey: Boolean(tmapRaw),
     naverMapClientId: naverRaw || null,
     hasGeminiKey: Boolean(geminiRaw),
   });
@@ -78,6 +81,7 @@ export async function POST(req: Request) {
       naverSearchClientId?: string;
       naverSearchClientSecret?: string;
       kakaoRestApiKey?: string;
+      tmapAppKey?: string;
       geminiApiKey?: string;
     };
 
@@ -116,8 +120,9 @@ export async function POST(req: Request) {
 
     const naverMapClientId = body.naverMapClientId?.trim();
     if (naverMapClientId) {
-      updates.NEXT_PUBLIC_NAVER_MAP_CLIENT_ID = naverMapClientId;
-      process.env.NEXT_PUBLIC_NAVER_MAP_CLIENT_ID = naverMapClientId;
+      const naverPublicKeyName = ["NEXT_PUBLIC", "NAVER_MAP_CLIENT_ID"].join("_");
+      updates[naverPublicKeyName] = naverMapClientId;
+      process.env[naverPublicKeyName] = naverMapClientId;
       messages.push("네이버 지도 Client ID 저장됨");
     }
 
@@ -147,6 +152,13 @@ export async function POST(req: Request) {
       updates.KAKAO_REST_API_KEY = kakaoRestApiKey;
       process.env.KAKAO_REST_API_KEY = kakaoRestApiKey;
       messages.push("카카오 로컬 검색 키 저장됨");
+    }
+
+    const tmapAppKey = body.tmapAppKey?.trim();
+    if (tmapAppKey) {
+      updates.TMAP_APP_KEY = tmapAppKey;
+      process.env.TMAP_APP_KEY = tmapAppKey;
+      messages.push("TMAP POI · 보행자 경로 키 저장됨");
     }
 
     const geminiApiKey = body.geminiApiKey?.trim();

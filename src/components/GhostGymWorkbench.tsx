@@ -61,7 +61,7 @@ interface PlaceCandidate {
   category?: string;
   coord: LatLng;
   distanceM?: number;
-  source: "naver" | "kakao" | "osm";
+  source: "tmap" | "naver" | "kakao" | "osm";
   naverPlaceUrl: string;
 }
 
@@ -437,7 +437,7 @@ export function GhostGymWorkbench({
     setCustomGym(nextCustom);
     setPlaceCandidates([]);
     setGymSearchNote(
-      `"${candidate.name}"(${candidate.source === "naver" ? "네이버 지도" : candidate.source === "kakao" ? "카카오맵" : "지도"})을 내 헬스장으로 지정했습니다.`
+      `"${candidate.name}"(${candidate.source === "tmap" ? "TMAP" : candidate.source === "naver" ? "네이버 지도" : candidate.source === "kakao" ? "카카오맵" : "지도"})을 내 헬스장으로 지정했습니다.`
     );
     await runSimulation({
       nextCustomGym: nextCustom,
@@ -625,11 +625,13 @@ export function GhostGymWorkbench({
   );
 
   const routeSourceBadge =
-    selectedResult?.route.routeSource === "naver"
-      ? "네이버 길찾기 + DEM 고도"
-      : selectedResult?.route.routeSource === "osrm"
-        ? "OSRM 도보 + DEM 고도"
-        : "실측 거리 추정 + DEM 고도";
+    selectedResult?.route.routeSource === "tmap"
+      ? "TMAP 보행자 + DEM 고도"
+      : selectedResult?.route.routeSource === "naver"
+        ? "네이버 길찾기 + DEM 고도"
+        : selectedResult?.route.routeSource === "osrm"
+          ? "OSRM 도보 + DEM 고도"
+          : "실측 거리 추정 + DEM 고도";
 
   return (
     <div className="min-h-screen flex flex-col bg-[#0b0d11] text-[#f5f7fa]">
@@ -1050,7 +1052,7 @@ export function GhostGymWorkbench({
                     type="text"
                     value={gymSearchInput}
                     onChange={(e) => setGymSearchInput(e.target.value)}
-                    placeholder="내가 다니는·고민 중인 헬스장 이름 검색 (네이버·카카오·지도)"
+                    placeholder="내가 다니는·고민 중인 헬스장 이름 검색 (TMAP·네이버·카카오)"
                     className="flex-1 min-w-[180px] bg-transparent text-xs sm:text-sm text-[#f5f7fa] placeholder:text-[#646e80] focus:outline-none py-2.5"
                   />
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -1109,18 +1111,22 @@ export function GhostGymWorkbench({
                             <div className="flex items-center gap-1.5">
                               <span
                                 className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
-                                  c.source === "naver"
-                                    ? "bg-[#03c75a]/18 text-[#03c75a]"
-                                    : c.source === "kakao"
-                                      ? "bg-[#fee500]/18 text-[#fee500]"
-                                      : "bg-white/[0.08] text-[#9aa3b2]"
+                                  c.source === "tmap"
+                                    ? "bg-[#3b82f6]/20 text-[#60a5fa]"
+                                    : c.source === "naver"
+                                      ? "bg-[#03c75a]/18 text-[#03c75a]"
+                                      : c.source === "kakao"
+                                        ? "bg-[#fee500]/18 text-[#fee500]"
+                                        : "bg-white/[0.08] text-[#9aa3b2]"
                                 }`}
                               >
-                                {c.source === "naver"
-                                  ? "네이버"
-                                  : c.source === "kakao"
-                                    ? "카카오"
-                                    : "OSM"}
+                                {c.source === "tmap"
+                                  ? "TMAP"
+                                  : c.source === "naver"
+                                    ? "네이버"
+                                    : c.source === "kakao"
+                                      ? "카카오"
+                                      : "OSM"}
                               </span>
                               <span className="text-xs font-bold text-[#f5f7fa] truncate">
                                 {c.name}
@@ -2070,8 +2076,8 @@ export function GhostGymWorkbench({
               <strong className="text-[#cfd6e3] font-semibold">
                 출처: GenRank.com
               </strong>{" "}
-              (측정 {dataset.week}) · 도보 경로 OSRM / 네이버 길찾기 · 지형 고도
-              Open-Meteo DEM · AI 추천 순위는 생성형 AI 응답 언급 기준이며 시설
+              (측정 {dataset.week}) · 보행 경로 TMAP / OSRM / 네이버 길찾기 · 지형
+              고도 Open-Meteo DEM · AI 추천 순위는 생성형 AI 응답 언급 기준이며 시설
               공식 평가가 아닙니다.
             </div>
             <div className="shrink-0">
