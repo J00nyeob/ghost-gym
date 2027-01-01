@@ -28,7 +28,7 @@ def set_input(node, names, val):
             return
 
 
-def configure_eevee(samples=28, res=600, transparent=False):
+def configure_eevee(samples=24, res_x=600, res_y=600, transparent=False):
     scene = bpy.context.scene
     # Blender 5.x EEVEE Next (hardware Metal GPU raytraced reflections + soft shadows!)
     for eng in ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"):
@@ -37,7 +37,7 @@ def configure_eevee(samples=28, res=600, transparent=False):
             break
         except Exception:
             continue
-    print(f"[HeroRender] Engine: {scene.render.engine}", flush=True)
+    print(f"[HeroRender] Engine: {scene.render.engine} ({res_x}x{res_y}, {samples} spp)", flush=True)
 
     eevee = scene.eevee
     if hasattr(eevee, "taa_render_samples"):
@@ -51,8 +51,8 @@ def configure_eevee(samples=28, res=600, transparent=False):
     if hasattr(eevee, "use_gtao"):
         eevee.use_gtao = True
 
-    scene.render.resolution_x = res
-    scene.render.resolution_y = res
+    scene.render.resolution_x = res_x
+    scene.render.resolution_y = res_y
     scene.render.resolution_percentage = 100
     scene.render.film_transparent = transparent
     scene.render.image_settings.file_format = "PNG"
@@ -76,7 +76,7 @@ def configure_eevee(samples=28, res=600, transparent=False):
 
 
 def configure_cycles(samples=14, res=512, transparent=False):
-    configure_eevee(samples=28, res=600, transparent=transparent)
+    configure_eevee(samples=24, res_x=600, res_y=600, transparent=transparent)
 
 
 def smooth_obj(obj, subsurf=1):
@@ -750,6 +750,210 @@ def build_option3_isometric():
     return eval_opt3_frame, total_frames
 
 
+# ==============================================================================
+# OPTION 1 WIDESCREEN (16:9 Full-Bleed Cinema Hero): 야간 서울 언덕길 산책 풀블리드
+# Left-center third holds ghost + 24H GYM; right side opens into moody wide night
+# street & silhouette skyline so Hero typography floats cleanly with zero box seam!
+# ==============================================================================
+def build_option1_widescreen():
+    clear_scene()
+    configure_eevee(samples=16, res_x=1152, res_y=648, transparent=False)
+
+    mat_asphalt = make_mat("MAT_Asphalt_Wet", (0.042, 0.048, 0.064, 1.0), roughness=0.24, coat=0.62)
+    mat_curb = make_mat("MAT_Curb", (0.10, 0.115, 0.15, 1.0), roughness=0.55)
+    mat_lane = make_mat("MAT_LaneLine", (0.85, 0.88, 0.94, 1.0), roughness=0.35, emission_rgb=(0.7, 0.78, 0.95), emission_strength=0.45)
+    mat_bldg_dark = make_mat("MAT_Bldg_Dark", (0.055, 0.065, 0.092, 1.0), roughness=0.58)
+    mat_bldg_mid = make_mat("MAT_Bldg_Mid", (0.082, 0.092, 0.128, 1.0), roughness=0.52)
+    mat_bldg_far = make_mat("MAT_Bldg_Far", (0.032, 0.038, 0.056, 1.0), roughness=0.68)
+    mat_win_warm = make_mat("MAT_Win_Warm", (1.0, 0.84, 0.56, 1.0), roughness=0.1, emission_rgb=(1.0, 0.75, 0.38), emission_strength=3.6)
+    mat_win_dim = make_mat("MAT_Win_Dim", (0.85, 0.65, 0.42, 1.0), roughness=0.22, emission_rgb=(0.90, 0.62, 0.30), emission_strength=0.26)
+    mat_win_mint = make_mat("MAT_Win_Mint", (0.28, 0.92, 0.72, 1.0), roughness=0.1, emission_rgb=(0.18, 0.90, 0.62), emission_strength=3.0)
+
+    # Uphill slope tilted 13 deg around Y (sweeping gracefully across the entire 16:9 frame!)
+    slope_deg = 13.0
+    slope_rad = math.radians(slope_deg)
+    street = bpy.data.objects.new("STREET_WideRoot", None)
+    bpy.context.collection.objects.link(street)
+
+    # Ultra-wide continuous wet asphalt road + sidewalk (never clips at left/right edges!)
+    add_rounded_box("OBJ_HillRoad", (24.0, 3.4, 0.40), (1.8, -0.25, 1.8 * math.tan(slope_rad) - 0.22), mat_asphalt, bevel=0.05, rot=(0, -slope_deg, 0), parent=street)
+    add_rounded_box("OBJ_Sidewalk", (24.0, 1.15, 0.52), (1.8, 1.72, 1.8 * math.tan(slope_rad) - 0.08), mat_curb, bevel=0.04, rot=(0, -slope_deg, 0), parent=street)
+
+    # Dashed center lane markings stretching all the way across the frame
+    for i in range(-8, 11):
+        x = i * 1.15
+        z = x * math.tan(slope_rad) + 0.02
+        add_rounded_box(f"OBJ_Dash_{i}", (0.52, 0.09, 0.02), (x, -0.10, z), mat_lane, bevel=0.005, rot=(0, -slope_deg, 0), parent=street)
+
+    # Far-left neighborhood villa silhouette (fills left edge cleanly)
+    add_rounded_box("OBJ_FarLeftBldg", (2.1, 1.6, 2.5), (-5.2, 2.75, 0.05), mat_bldg_far, bevel=0.06, parent=street)
+    for row in (-0.15, 0.45):
+        for col in (-5.65, -4.85):
+            add_rounded_box(f"OBJ_FLWin_{row}_{col}", (0.34, 0.08, 0.34), (col, 1.94, row), mat_win_dim, bevel=0.015, parent=street)
+
+    # Left cozy apartment (home)
+    add_rounded_box("OBJ_HomeBldg", (1.75, 1.55, 2.65), (-2.95, 2.65, 0.65), mat_bldg_dark, bevel=0.06, parent=street)
+    add_rounded_box("OBJ_HomeParapet", (1.82, 1.62, 0.14), (-2.95, 2.65, 2.00), mat_curb, bevel=0.03, parent=street)
+    for row in (0.62, 1.28):
+        for col in (-3.32, -2.60):
+            add_rounded_box(f"OBJ_HomeWin_{row}_{col}", (0.34, 0.08, 0.36), (col, 1.86, row), mat_win_warm, bevel=0.015, parent=street)
+
+    # Mid uphill Seoul convenience store + 2F/3F studio
+    add_rounded_box("OBJ_MidBldg", (1.85, 1.55, 3.05), (-0.70, 2.72, 1.38), mat_bldg_mid, bevel=0.06, parent=street)
+    add_rounded_box("OBJ_MidParapet", (1.92, 1.62, 0.12), (-0.70, 2.72, 2.94), mat_curb, bevel=0.025, parent=street)
+    add_rounded_box("OBJ_StoreAwning", (1.50, 0.34, 0.14), (-0.70, 1.82, 0.96), mat_bldg_dark, bevel=0.02, parent=street)
+    add_rounded_box("OBJ_StoreMintBar", (1.48, 0.08, 0.055), (-0.70, 1.64, 0.96), mat_win_mint, bevel=0.01, parent=street)
+    add_rounded_box("OBJ_StoreWindow", (1.36, 0.08, 0.56), (-0.70, 1.92, 0.56), mat_win_warm, bevel=0.02, parent=street)
+    for row in (1.52, 2.18):
+        for col in (-1.20, -0.70, -0.20):
+            add_rounded_box(f"OBJ_MidWin_{row}_{col}", (0.28, 0.08, 0.34), (col, 1.92, row), mat_win_warm, bevel=0.015, parent=street)
+
+    # Hero Landmark (Center-Left peak): AI #1 24H GYM building!
+    add_rounded_box("OBJ_GymBldg", (2.25, 1.65, 3.55), (1.85, 2.65, 2.18), mat_bldg_dark, bevel=0.06, parent=street)
+    add_rounded_box("OBJ_GymParapet", (2.32, 1.72, 0.14), (1.85, 2.65, 3.98), mat_curb, bevel=0.03, parent=street)
+    add_rounded_box("OBJ_GymWindow", (1.60, 0.08, 0.72), (1.85, 1.80, 1.32), mat_win_warm, bevel=0.02, parent=street)
+    add_gym_sign("OBJ_GymSign", (1.88, 1.66, 2.66), rot=(0, 0, -6), scale=0.88, parent=street)
+
+    # Right half: intentionally moody darker Seoul skyline silhouettes (gives breathing room behind right-side Hero text!)
+    add_rounded_box("OBJ_RightBldg1", (2.4, 1.7, 3.8), (4.65, 2.95, 2.75), mat_bldg_far, bevel=0.07, parent=street)
+    for row in (2.35, 3.05):
+        for col in (4.10, 4.95):
+            add_rounded_box(f"OBJ_R1Win_{row}_{col}", (0.34, 0.08, 0.36), (col, 2.08, row), mat_win_dim, bevel=0.015, parent=street)
+
+    add_rounded_box("OBJ_RightBldg2", (2.8, 1.8, 4.2), (7.65, 3.15, 3.35), mat_bldg_far, bevel=0.07, parent=street)
+    for row in (3.10, 3.85):
+        for col in (7.10, 7.95):
+            add_rounded_box(f"OBJ_R2Win_{row}_{col}", (0.36, 0.08, 0.36), (col, 2.24, row), mat_win_dim, bevel=0.015, parent=street)
+
+    # Distant background tower silhouettes for depth across the 16:9 skyline
+    add_rounded_box("OBJ_Skyline1", (2.2, 1.5, 5.2), (-2.0, 5.6, 2.6), mat_bldg_far, bevel=0.08, parent=street)
+    add_rounded_box("OBJ_Skyline2", (2.5, 1.5, 6.0), (3.4, 6.0, 3.4), mat_bldg_far, bevel=0.08, parent=street)
+    add_rounded_box("OBJ_Skyline3", (2.8, 1.5, 5.6), (6.8, 6.2, 3.6), mat_bldg_far, bevel=0.08, parent=street)
+
+    # 3 warm streetlights pacing the wide uphill street (all clear of 24H GYM sign!)
+    add_streetlight("Lamp0", (-4.10, 1.38, -4.10 * math.tan(slope_rad) + 0.14), rot_z=0, scale=0.82, parent=street)
+    add_streetlight("Lamp1", (-1.85, 1.38, -1.85 * math.tan(slope_rad) + 0.14), rot_z=0, scale=0.84, parent=street)
+    add_streetlight("Lamp2", (0.42, 1.38, 0.42 * math.tan(slope_rad) + 0.14), rot_z=0, scale=0.80, parent=street)
+    add_streetlight("Lamp3", (3.55, 1.38, 3.55 * math.tan(slope_rad) + 0.14), rot_z=0, scale=0.78, parent=street)
+
+    # Star Ghost climbing the hill on the left-center third of the widescreen frame!
+    ghost_root, halo, dumbbell = build_mini_ghost(scale=0.68)
+
+    # Studio rim + cool moonlight fill focused on the ghost & left-center street
+    for lname, energy, color, loc, rot, size in [
+        ("LGT_MoonKey", 240, (0.72, 0.84, 1.0), (-4.2, -5.8, 5.4), (52, 0, -30), 3.6),
+        ("LGT_CoralRim", 210, (1.0, 0.44, 0.28), (3.4, -2.8, 3.4), (62, 0, 48), 2.6),
+        ("LGT_MintUnder", 85, (0.20, 0.90, 0.64), (-2.6, -3.8, 0.5), (85, 0, -22), 2.4),
+    ]:
+        ld = bpy.data.lights.new(lname, type="AREA")
+        ld.energy = energy
+        ld.color = color
+        ld.size = size
+        lo = bpy.data.objects.new(lname, ld)
+        bpy.context.collection.objects.link(lo)
+        lo.location = loc
+        lo.rotation_euler = tuple(math.radians(a) for a in rot)
+
+    # Widescreen Cinema Camera (35mm): pulls back slightly so full rooftops & night sky breathe,
+    # keeping ghost + 24H GYM in the LEFT HALF while right half stays spacious & moody for Hero copy!
+    cam_data = bpy.data.cameras.new("CAM_Opt1_Wide")
+    cam_data.lens = 35
+    cam_data.dof.use_dof = True
+    cam_data.dof.focus_distance = 8.6
+    cam_data.dof.aperture_fstop = 4.2
+    cam = bpy.data.objects.new("CAM_Opt1_Wide", cam_data)
+    bpy.context.collection.objects.link(cam)
+    cam.location = (1.15, -8.45, 2.70)
+    direction = Vector((1.95, 0.55, 1.48)) - cam.location
+    cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    bpy.context.scene.camera = cam
+
+    total_frames = 60
+    scene = bpy.context.scene
+    scene.frame_start = 1
+    scene.frame_end = total_frames
+    scene.render.fps = 20
+
+    def eval_opt1_wide_frame(frame_idx):
+        t = (frame_idx - 1) / total_frames
+        if t < 0.54:
+            u = t / 0.54
+            ease = 0.5 - 0.5 * math.cos(math.pi * u)
+            x = -2.35 + ease * 2.85  # -2.35 -> +0.50 (entire journey framed in left-center half!)
+            bob = abs(math.sin(u * math.pi * 4.0)) * 0.14
+            roll = -10.0 + math.sin(u * math.pi * 4.0) * 5.0
+            pitch = -6.0 * (1.0 - 0.4 * u)
+            yaw = 24.0
+            halo_z = 1.36 + 0.04 * math.sin(t * math.tau * 2)
+            halo_s = 0.88 + 0.16 * u
+            db_z = -0.02 + bob * 0.45
+            db_rot = math.sin(u * math.pi * 4.0) * 18.0
+        elif t < 0.72:
+            u = (t - 0.54) / 0.18
+            x = 0.50 + math.sin(u * math.pi) * 0.05
+            bob = math.sin(u * math.pi * 2) * 0.05
+            roll = 10.0 * math.sin(u * math.pi)
+            pitch = 12.0 * math.sin(u * math.pi)
+            yaw = 24.0 - 32.0 * u
+            halo_z = 1.44 + 0.12 * math.sin(u * math.pi)
+            halo_s = 1.04 + 0.26 * math.sin(u * math.pi)
+            db_z = -0.10 - 0.34 * math.sin(u * math.pi)
+            db_rot = -32.0 * math.sin(u * math.pi)
+        else:
+            u = (t - 0.72) / 0.28
+            ease = 0.5 - 0.5 * math.cos(math.pi * u)
+            x = 0.50 - ease * 2.85
+            bob = 0.10 + math.sin(u * math.pi) * 0.12
+            roll = 8.0 * (1.0 - ease) - 10.0 * ease
+            pitch = 6.0 * (1.0 - ease) - 6.0 * ease
+            yaw = -8.0 + 32.0 * ease
+            halo_z = 1.40 - 0.04 * ease
+            halo_s = 1.12 - 0.24 * ease
+            db_z = -0.18 + 0.16 * ease
+            db_rot = -15.0 * (1.0 - ease)
+
+        z = x * math.tan(slope_rad) + 0.78 + bob
+        ghost_root.location = (x, -0.05, z)
+        ghost_root.rotation_euler = (
+            math.radians(pitch),
+            math.radians(roll),
+            math.radians(yaw),
+        )
+        halo.location = (0.0, 0.0, halo_z)
+        halo.scale = (halo_s, halo_s, halo_s)
+        dumbbell.location = (-0.82, -0.34, db_z)
+        dumbbell.rotation_euler = (0.0, math.radians(db_rot), 0.0)
+
+    return eval_opt1_wide_frame, total_frames
+
+
+def render_wide_still():
+    fn, _ = build_option1_widescreen()
+    fn(24)
+    out = os.path.join(PROJECT_DIR, "public/images/hero-night-hill-poster.png")
+    bpy.context.scene.render.filepath = out
+    bpy.ops.render.render(write_still=True)
+    print(f"[WideStill] Saved {out}", flush=True)
+
+
+def render_wide_animation():
+    import shutil
+    import time
+
+    wide_dir = "/tmp/ghost_hero_wide_frames"
+    os.makedirs(wide_dir, exist_ok=True)
+    t0 = time.time()
+    fn, n = build_option1_widescreen()
+    for f in range(1, n + 1):
+        fn(f)
+        out_f = os.path.join(wide_dir, f"f_{f:03d}.png")
+        bpy.context.scene.render.filepath = out_f
+        bpy.ops.render.render(write_still=True)
+        if f == 24:
+            shutil.copy2(out_f, os.path.join(PROJECT_DIR, "public/images/hero-night-hill-poster.png"))
+    print(f"[WideAnim] Finished ({n} frames in {time.time() - t0:.1f}s)", flush=True)
+
+
 def render_stills():
     # Option 1 hero still (frame 28: climbing mid-hill with halo & 24H GYM behind)
     fn1, _ = build_option1_street()
@@ -799,7 +1003,11 @@ def render_animations():
 
 if __name__ == "__main__":
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-    if "--animate" in argv:
+    if "--wide" in argv and "--animate" in argv:
+        render_wide_animation()
+    elif "--wide" in argv:
+        render_wide_still()
+    elif "--animate" in argv:
         render_animations()
     else:
         render_stills()
